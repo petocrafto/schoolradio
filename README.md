@@ -11,7 +11,7 @@ server.mjs                  Local/self-hosted Node server: static files + JSON A
 lib/core.mjs                Shared API router (env, Supabase, validation, handlers)
 lib/vercel.mjs              Adapter that exposes the router as a Vercel function
 api/                        One Vercel function per endpoint (see API table)
-site/                       Everything the browser loads
+public/                     Everything the browser loads
   index.html                Landing page (now playing, programme, next songs)
   queue.html                Public queue and recent history
   request.html              YouTube search and song requests
@@ -22,7 +22,7 @@ site/                       Everything the browser loads
   assets/js/                Page modules (ES modules, no bundler)
   assets/vendor/supabase.js Local copy of supabase-js (UMD build)
 supabase/migrations/        SQL schema, functions, RLS and grants
-vercel.json                 Static output + function config for Vercel
+vercel.json                 cleanUrls, function limits, security headers
 ```
 
 The same `lib/core.mjs` router powers both hosts: `server.mjs` for a normal Node
@@ -81,14 +81,14 @@ Open `http://localhost:3000`. Admin sign-in is at `/admin/`.
 ## Deploy to Vercel
 
 `server.mjs` is a long-running HTTP server, which Vercel does not run. The
-repository therefore ships both targets: static files from `site/` (set by
-`vercel.json` → `outputDirectory`) and one serverless function per endpoint in
-`api/`, all backed by `lib/core.mjs`.
+repository therefore ships both targets in the layouts Vercel detects by
+default: static files in `public/`, one serverless function per endpoint in
+`api/`, and both backed by `lib/core.mjs`.
 
 1. Push the repository to GitHub.
 2. In Vercel: **Add New → Project → Import** the repository.
-3. Framework preset: **Other**. Leave build command empty, output directory is
-   read from `vercel.json`.
+3. Framework preset: **Other**. Build command empty, output directory default
+   (`public`). `vercel.json` adds `cleanUrls`, function limits, and headers.
 4. Add the environment variables from the table above under
    **Settings → Environment Variables** (Production and Preview):
    `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,

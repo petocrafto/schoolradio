@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { ApiError, assertConfiguration, configuration, ensureSchema, handleApi, overrideConflict, validateSchedule, validateSongRequest, weeklyConflict } from "./lib/core.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const SITE = path.join(ROOT, "site");
+const SITE = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 3000);
 
 /* ---------------------------------------------------------------- static */
