@@ -12,19 +12,77 @@ const updated = document.querySelector("#updated");
 const livePill = document.querySelector("#live-pill");
 const liveText = document.querySelector("#live-text");
 
-function render(queue) {
-  const playing = Boolean(queue.current);
+let now = null;
+let fetchedAt = 0;
+let lastError = false;
+
+function mmss(total) {
+  if (!Number.isFinite(total) || total < 0) return "--:--";
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.floor(total % 60);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** Position advances locally between polls so the seconds tick every second. */
+function livePosition() {
+  if (!now || !Number.isFinite(now.position)) return null;
+  const elapsed = now.state === "playing" ? (Date.now() - fetchedAt) / 1000 : 0;
+  const value = now.position + elapsed;
+  return Number.isFinite(now.duration) && now.duration > 0 ? Math.min(value, now.duration) : value;
+}
+
+function renderNow() {
+  const playing = Boolean(now);
   livePill.classList.toggle("on", playing);
   liveText.textContent = playing ? "On air" : "Off air";
-  nowBadge.textContent = playing ? "LIVE" : "OFF AIR";
-  nowBadge.className = playing ? "badge accent" : "badge";
+  nowBadge.textContent = !playing ? "OFF AIR" : now.state === "paused" ? "PAUSED" : "LIVE";
+  nowBadge.className = !playing ? "badge" : now.state === "paused" ? "badge warning" : "badge accent";
 
-  nowBody.innerHTML = playing
-    ? `<div class="now-playing">
-         <div class="title">${escapeHtml(queue.current.title)}</div>
-         <div class="artist">${escapeHtml(queue.current.channel_name)} · requested by ${escapeHtml(queue.current.requester_name)}</div>
-       </div>`
-    : `<p class="muted" style="margin:0">Nothing is playing right now. <a href="/request">Request a song →</a></p>`;
+  if (!playing) {
+    nowBody.innerHTML = `<p class="muted" style="margin:0">Nothing is playing right now. <a href="/request">Request a song →</a></p>`;
+    return;
+  }
+
+  const credit = now.test
+    ? "test playback from the studio"
+    : now.previous
+      ? "replayed by the studio"
+      : now.requesterName
+        ? `requested by ${now.requesterName}`
+        : "";
+  const subtitle = [now.channelName, credit].filter(Boolean).join(" · ");
+
+  nowBody.innerHTML = `
+    <div class="now-playing">
+      <div class="title">${escapeHtml(now.title)}</div>
+      <div class="artist">${escapeHtml(subtitle)}</div>
+    </div>
+    <div class="progress" style="margin:16px 0 6px"><span id="now-progress"></span></div>
+    <div class="row-between tiny muted">
+      <span class="mono" id="now-time">${mmss(now.position)} / ${mmss(now.duration)}</span>
+      <span id="now-remaining"></span>
+    </div>`;
+  paintProgress();
+}
+
+function paintProgress() {
+  const bar = document.querySelector("#now-progress");
+  const time = document.querySelector("#now-time");
+  const remaining = document.querySelector("#now-remaining");
+  if (!bar || !now) return;
+  const position = livePosition();
+  const percent = position !== null && Number.isFinite(now.duration) && now.duration > 0 ? Math.min(100, (position / now.duration) * 100) : 0;
+  bar.style.width = `${percent}%`;
+  if (time) time.textContent = `${mmss(position)} / ${mmss(now.duration)}`;
+  if (remaining) {
+    remaining.textContent = Number.isFinite(now.duration) && now.duration > 0 ? `${mmss(Math.max(0, now.duration - (position || 0)))} left` : "";
+  }
+}
+
+function render(queue) {
+  now = queue.now || null;
+  fetchedAt = Date.now();
+  renderNow();
 
   queueCount.textContent = `${queue.upcoming.length} in queue`;
   upcoming.innerHTML = queue.upcoming.length
@@ -63,15 +121,11 @@ function render(queue) {
   updated.textContent = `Updated ${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
 }
 
-let lastError = false;
-
 async function refresh() {
   try {
     const queue = await api("/api/public/queue");
     render(queue);
-    if (lastError) {
-      lastError = false;
-    }
+    lastError = false;
   } catch {
     if (!lastError) {
       updated.textContent = "Connection lost — retrying";
@@ -80,10 +134,11 @@ async function refresh() {
   }
 }
 
-const refreshSoon = debounce(refresh, 500);
+const refreshSoon = debounce(refresh, 400);
 
 refresh();
-setInterval(refresh, 15_000);
+setInterval(refresh, 3_000);
+setInterval(paintProgress, 1_000);
 
 getSupabase()
   .then((db) => {

@@ -10,6 +10,8 @@ const replayPrevious = document.querySelector("#replay-previous");
 const playerState = document.querySelector("#player-state");
 const commandActions = document.querySelector("#command-actions");
 const emergencyBtn = document.querySelector("#emergency-btn");
+const commandStatus = document.querySelector("#command-status");
+const commandLog = document.querySelector("#command-log");
 
 let session = null;
 let emergency = false;
@@ -199,11 +201,12 @@ async function replayTrack(videoId, title, channelName, button) {
   busy = true;
   if (button) button.disabled = true;
   try {
-    await session.request("/api/admin/commands", {
+    const result = await session.request("/api/admin/commands", {
       method: "POST",
       body: { command: "play", payload: { videoId, title, channelName, previous: true } },
     });
     toast(`Replaying “${title}”.`);
+    watchCommand(result.id, `Replay “${title}”`);
     setTimeout(load, 3000);
   } catch (error) {
     toast(error.message, "err");
@@ -213,6 +216,90 @@ async function replayTrack(videoId, title, channelName, button) {
   }
 }
 
+/** Shows whether the player actually received each command, instead of leaving
+    the studio guessing after a click. */
+function renderCommandLog(data) {
+  const items = (data && data.items) || [];
+  if (!items.length) {
+    commandLog.innerHTML = `<p class="muted tiny" style="margin:0">No commands sent yet.</p>`;
+    return;
+  }
+  commandLog.innerHTML = items
+    .map((item) => {
+      const label = item.command.replace("_", " ");
+      const detail = item.title ? ` · ${item.title}` : "";
+      let badge;
+      if (item.delivered) {
+        const seconds = Math.max(0, Math.round((new Date(item.acknowledgedAt).getTime() - new Date(item.createdAt).getTime()) / 1000));
+        badge = `<span class="badge accent">Delivered · ${seconds}s</span>`;
+      } else if (!data.online) {
+        badge = `<span class="badge danger">Player offline</span>`;
+      } else if (item.pendingSeconds > 15) {
+        badge = `<span class="badge warning">No response · ${item.pendingSeconds}s</span>`;
+      } else {
+        badge = `<span class="badge">Sending…</span>`;
+      }
+      return `<div class="list-item" style="padding:8px 10px">
+        <span class="grow"><strong style="font-size:13px;text-transform:capitalize">${escapeHtml(label)}</strong>
+        <span class="muted tiny">${escapeHtml(dateTimeOf(item.createdAt))}${escapeHtml(detail)}</span></span>
+        ${badge}
+      </div>`;
+    })
+    .join("");
+}
+
+async function refreshCommandLog() {
+  try {
+    renderCommandLog(await session.request("/api/admin/commands?limit=6"));
+  } catch {
+    /* the overview poll reports connection problems */
+  }
+}
+
+/** Polls one command until the player acknowledges it or the window closes. */
+function watchCommand(id, label) {
+  if (!id) {
+    commandStatus.textContent = `${label} queued. Waiting for the player.`;
+    return;
+  }
+  const started = Date.now();
+  commandStatus.textContent = `${label} queued — waiting for the player to confirm…`;
+  const timer = setInterval(async () => {
+    try {
+      const data = await session.request("/api/admin/commands?limit=10");
+      const item = (data.items || []).find((entry) => entry.id === id);
+      if (item && item.delivered) {
+        clearInterval(timer);
+        const seconds = Math.max(0, Math.round((new Date(item.acknowledgedAt).getTime() - started) / 1000));
+        commandStatus.textContent = `${label} delivered to the player after ${seconds}s.`;
+        commandStatus.className = "form-ok tiny";
+        toast(`${label} delivered to the player.`);
+        void refreshCommandLog();
+        void load();
+        return;
+      }
+      if (!data.online) {
+        commandStatus.textContent = `${label} queued, but the player is offline. It runs when the player reconnects.`;
+        commandStatus.className = "form-error tiny";
+      } else if (Date.now() - started > 15000) {
+        clearInterval(timer);
+        commandStatus.textContent = `${label} not confirmed after 15s. Check that the player page is open and its token is valid.`;
+        commandStatus.className = "form-error tiny";
+        void refreshCommandLog();
+        return;
+      } else {
+        commandStatus.textContent = `${label} queued — waiting for the player to confirm…`;
+        commandStatus.className = "muted tiny";
+      }
+      renderCommandLog(data);
+    } catch {
+      clearInterval(timer);
+      commandStatus.textContent = `${label} status unknown: could not reach the server.`;
+      commandStatus.className = "form-error tiny";
+    }
+  }, 2000);
+}
+
 async function load() {
   try {
     const data = await session.request("/api/admin/overview");
@@ -220,6 +307,7 @@ async function load() {
     renderOnAir(data);
     renderToday(data.todaySchedule);
     renderPending(data.pending);
+    void refreshCommandLog();
   } catch (error) {
     if (error.status !== 401) toast(error.message, "err");
   }
@@ -238,8 +326,10 @@ commandActions.addEventListener("click", async (event) => {
     element.disabled = true;
   });
   try {
-    await session.request("/api/admin/commands", { method: "POST", body: { command, payload: {} } });
-    toast(`Command sent: ${command.replace("_", " ")}`);
+    const result = await session.request("/api/admin/commands", { method: "POST", body: { command, payload: {} } });
+    const label = command.replace("_", " ");
+    toast(`Command sent: ${label}`);
+    watchCommand(result.id, label);
     await load();
   } catch (error) {
     toast(error.message, "err");
@@ -301,7 +391,7 @@ async function playTestVideo(videoId, title, channelName, button) {
   if (button) button.disabled = true;
   setTestStatus(`Sending “${title}” to the player…`);
   try {
-    await session.request("/api/admin/commands", {
+    const result = await session.request("/api/admin/commands", {
       method: "POST",
       body: { command: "play", payload: { videoId, title, channelName, test: true } },
     });
@@ -309,6 +399,7 @@ async function playTestVideo(videoId, title, channelName, button) {
     testBadge.className = "badge warning";
     setTestStatus(`“${title}” queued for the player. It starts within a few seconds.`);
     toast("Test video sent to the player.");
+    watchCommand(result.id, `Test “${title}”`);
     setTimeout(load, 4000);
   } catch (error) {
     setTestStatus(error.message, true);
@@ -347,11 +438,12 @@ if (session) {
 
   testStop.addEventListener("click", async () => {
     try {
-      await session.request("/api/admin/commands", { method: "POST", body: { command: "stop", payload: {} } });
+      const result = await session.request("/api/admin/commands", { method: "POST", body: { command: "stop", payload: {} } });
       testBadge.textContent = "Stopped";
       testBadge.className = "badge";
       setTestStatus("Stop command sent to the player.");
       toast("Player stopped.");
+      watchCommand(result.id, "Stop");
       setTimeout(load, 3000);
     } catch (error) {
       setTestStatus(error.message, true);

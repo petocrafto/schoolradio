@@ -32,6 +32,9 @@
               <button class="btn btn-danger" data-command="emergency_stop" id="emergency-btn" type="button">Emergency stop</button>
             </div>
             <p class="help" style="margin-top:12px">Commands are queued for the player and delivered on its next heartbeat (about every 3 seconds).</p>
+            <div id="command-status" class="muted tiny" style="margin-top:10px" role="status" aria-live="polite"></div>
+            <div class="tiny muted" style="margin:14px 0 6px">Recent commands</div>
+            <div id="command-log" class="stack" style="gap:8px"><div class="skeleton" style="height:34px"></div></div>
           </div>
 
           <div class="card">
