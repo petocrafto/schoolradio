@@ -13,7 +13,7 @@ const ICONS = {
 };
 
 const NAV = [
-  { id: "dashboard", label: "Dashboard", href: "/admin/", icon: "dashboard" },
+  { id: "dashboard", label: "Dashboard", href: "/admin", icon: "dashboard" },
   { id: "requests", label: "Song requests", href: "/admin/requests", icon: "requests" },
   { id: "queue", label: "Queue", href: "/admin/queue", icon: "queue" },
   { id: "schedule", label: "Schedule", href: "/admin/schedule", icon: "schedule" },

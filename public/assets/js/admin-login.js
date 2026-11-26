@@ -17,7 +17,7 @@ async function redirectIfSignedIn() {
   if (!data.session) return;
   try {
     await api("/api/admin/me", { token: data.session.access_token });
-    location.replace("/admin/");
+    location.replace("/admin");
   } catch {
     await db.auth.signOut();
   }
@@ -44,7 +44,7 @@ form.addEventListener("submit", async (event) => {
       await db.auth.signOut();
       throw new Error(adminError.status === 401 ? "That account is not registered as a radio administrator." : adminError.message);
     }
-    location.replace("/admin/");
+    location.replace("/admin");
   } catch (error) {
     setStatus(message, error.message || "Sign in failed.", "error");
     button.disabled = false;
