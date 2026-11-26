@@ -80,13 +80,11 @@ if (!fs.existsSync(link)) {
 for (const key of [...REQUIRED, ...OPTIONAL]) {
   const value = env[key];
   if (!value) continue;
-  for (const target of ["production", "preview"]) {
-    try {
-      run(["env", "add", key, target, "--force"], `${value}\n`);
-      console.log(`set ${key} (${target})`);
-    } catch (error) {
-      console.error(`failed to set ${key} (${target}): ${String(error.stderr || error.message).trim()}`);
-    }
+  try {
+    run(["env", "add", key, "--environment", "production,preview", "--value", value, "--force", "--yes"]);
+    console.log(`set ${key} (production, preview)`);
+  } catch (error) {
+    console.error(`failed to set ${key}: ${String(error.stderr || error.message).trim()}`);
   }
 }
 
