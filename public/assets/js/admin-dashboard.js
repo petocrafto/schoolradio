@@ -1,4 +1,4 @@
-import { confirmDialog, dateTimeOf, escapeHtml, toast } from "./common.js";
+import { api, confirmDialog, dateTimeOf, escapeHtml, toast } from "./common.js";
 import { emptyState, initAdminShell, setLiveIndicator } from "./admin-shell.js";
 
 const kpis = document.querySelector("#kpis");
@@ -16,8 +16,15 @@ function renderKpis(data) {
   const device = data.device;
   const online = device && device.last_seen_at && Date.now() - new Date(device.last_seen_at).getTime() < 15000;
   const stateText = online ? String(device.state || "online") : "Offline";
+  const playingTitle = data.current && data.current.title ? data.current.title : "";
   const cards = [
-    { label: "Player", value: stateText, hint: device?.last_seen_at ? `Last seen ${dateTimeOf(device.last_seen_at)}` : "No heartbeat received", icon: "player", tone: online ? "accent" : "" },
+    {
+      label: "Player",
+      value: stateText,
+      hint: playingTitle ? `Playing: ${playingTitle}` : device?.last_seen_at ? `Last seen ${dateTimeOf(device.last_seen_at)}` : "No heartbeat received",
+      icon: "player",
+      tone: online ? "accent" : "",
+    },
     { label: "Requests to review", value: data.counts.pending, hint: "Pending moderation", icon: "requests" },
     { label: "Songs in queue", value: data.counts.queue, hint: "Approved for playback", icon: "queue" },
     { label: "Songs played today", value: data.counts.playedToday, hint: "Asia/Jakarta day", icon: "history" },
@@ -148,7 +155,107 @@ session = await initAdminShell({
   subtitle: "Live overview of the player, requests, and today's station activity.",
 });
 
+/* ------------------------------------------------------- test playback */
+
+const testForm = document.querySelector("#test-search");
+const testQuery = document.querySelector("#test-query");
+const testSearchBtn = document.querySelector("#test-search-btn");
+const testResults = document.querySelector("#test-results");
+const testStatus = document.querySelector("#test-status");
+const testBadge = document.querySelector("#test-badge");
+const testStop = document.querySelector("#test-stop");
+
+let testBusy = false;
+
+function setTestStatus(message, isError) {
+  testStatus.textContent = message;
+  testStatus.className = isError ? "form-error tiny" : "muted tiny";
+  testStatus.hidden = !message;
+}
+
+function renderTestResults(videos) {
+  if (!videos.length) {
+    testResults.innerHTML = `<div class="empty">No videos found. Try another search.</div>`;
+    return;
+  }
+  testResults.innerHTML = videos
+    .map(
+      (video) => `
+      <article class="result" style="cursor:default">
+        <img src="${escapeHtml(video.thumbnailUrl)}" alt="" loading="lazy">
+        <span class="meta"><strong>${escapeHtml(video.title)}</strong><span>${escapeHtml(video.channelName)}</span></span>
+        <button class="btn btn-sm" data-video="${escapeHtml(video.id)}" data-title="${escapeHtml(video.title)}" data-channel="${escapeHtml(video.channelName)}" type="button">Play</button>
+      </article>`,
+    )
+    .join("");
+  testResults.querySelectorAll("[data-video]").forEach((button) => {
+    button.addEventListener("click", () => playTestVideo(button.dataset.video, button.dataset.title, button.dataset.channel, button));
+  });
+}
+
+async function playTestVideo(videoId, title, channelName, button) {
+  if (testBusy) return;
+  testBusy = true;
+  if (button) button.disabled = true;
+  setTestStatus(`Sending “${title}” to the player…`);
+  try {
+    await session.request("/api/admin/commands", {
+      method: "POST",
+      body: { command: "play", payload: { videoId, title, channelName, test: true } },
+    });
+    testBadge.textContent = "Test sent";
+    testBadge.className = "badge warning";
+    setTestStatus(`“${title}” queued for the player. It starts within a few seconds.`);
+    toast("Test video sent to the player.");
+    setTimeout(load, 4000);
+  } catch (error) {
+    setTestStatus(error.message, true);
+    toast(error.message, "err");
+  } finally {
+    testBusy = false;
+    if (button) button.disabled = false;
+  }
+}
+
 if (session) {
+  testForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const query = testQuery.value.trim();
+    if (query.length < 2) {
+      setTestStatus("Type at least two characters to search.", true);
+      return;
+    }
+    testBusy = true;
+    testSearchBtn.disabled = true;
+    testSearchBtn.textContent = "Searching…";
+    setTestStatus("Searching YouTube…");
+    try {
+      const data = await api(`/api/search?q=${encodeURIComponent(query)}`);
+      renderTestResults(data.videos || []);
+      setTestStatus("");
+    } catch (error) {
+      setTestStatus(error.message, true);
+      testResults.innerHTML = "";
+    } finally {
+      testBusy = false;
+      testSearchBtn.disabled = false;
+      testSearchBtn.textContent = "Search";
+    }
+  });
+
+  testStop.addEventListener("click", async () => {
+    try {
+      await session.request("/api/admin/commands", { method: "POST", body: { command: "stop", payload: {} } });
+      testBadge.textContent = "Stopped";
+      testBadge.className = "badge";
+      setTestStatus("Stop command sent to the player.");
+      toast("Player stopped.");
+      setTimeout(load, 3000);
+    } catch (error) {
+      setTestStatus(error.message, true);
+    }
+  });
+
   await load();
   setInterval(load, 20_000);
 }
