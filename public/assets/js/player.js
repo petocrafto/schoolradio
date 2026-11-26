@@ -36,6 +36,8 @@ let token = "";
 let deviceId = "";
 let ytPlayer = null;
 let ytReady = false;
+let pendingVideoId = null;
+let loadWatchdog = null;
 let unlocked = false;
 let volume = Number(localStorage.getItem("school-radio-volume") || 70);
 let currentSong = null;
@@ -127,38 +129,84 @@ async function initYouTube() {
   ytPlayer = new window.YT.Player("yt-frame", {
     height: "100%",
     width: "100%",
-    playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1 },
+    playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1, origin: location.origin },
     events: {
       onReady: () => {
         ytReady = true;
         ytPlayer.setVolume(volume);
-        setState(unlocked ? "Ready" : "Ready — press Start playback");
+        if (pendingVideoId) {
+          const videoId = pendingVideoId;
+          pendingVideoId = null;
+          ytPlayer.loadVideoById(videoId);
+        } else {
+          setState(unlocked ? "Ready" : "Ready — press Start playback");
+        }
       },
       onStateChange: (event) => {
         if (!window.YT) return;
         if (event.data === window.YT.PlayerState.ENDED && currentSong) {
           const ended = currentSong;
           currentSong = null;
-          void callPlayer("finish", { requestId: ended.id, status: "played" }).then(nextSong).catch(() => {});
+          void callPlayer("finish", { requestId: ended.id, status: "played" })
+            .then(nextSong)
+            .catch(() => setState("Standby — waiting for requests"));
         }
         if (event.data === window.YT.PlayerState.PAUSED) setState("Paused");
-        if (event.data === window.YT.PlayerState.PLAYING) setState("Playing");
-      },
-      onError: () => {
-        const broken = currentSong;
-        currentSong = null;
-        setState("Unavailable video — skipping");
-        if (broken) {
-          void callPlayer("finish", { requestId: broken.id, status: "skipped", reason: "youtube_error" })
-            .then(nextSong)
-            .catch(() => {});
+        if (event.data === window.YT.PlayerState.PLAYING) {
+          clearTimeout(loadWatchdog);
+          loadWatchdog = null;
+          setState("Playing");
         }
       },
+      onError: (event) => handleVideoError(event && event.data),
     },
   });
 }
 
+/* YouTube error codes: 2 bad id, 5 HTML5 player, 100 removed, 101/150 not embeddable.
+   The empty player can emit a spurious error before any song is loaded, so errors
+   without a current song are logged and ignored instead of skipping a request. */
+async function handleVideoError(code) {
+  const broken = currentSong;
+  if (!broken) {
+    console.warn("[player] YouTube error", code, "with no active song — ignored");
+    return;
+  }
+  clearTimeout(loadWatchdog);
+  loadWatchdog = null;
+  const retryable = code === 5 || code === 2;
+  console.warn("[player] YouTube error", code, "for", broken.video_id);
+
+  if (retryable && broken.retried !== true) {
+    broken.retried = true;
+    setState(`Video problem (error ${code}) — retrying`);
+    if (ytPlayer && ytReady) ytPlayer.loadVideoById(broken.video_id);
+    return;
+  }
+
+  currentSong = null;
+  renderSong();
+  setState(`Unavailable video${code ? ` (error ${code})` : ""} — skipping`);
+  try {
+    await callPlayer("finish", { requestId: broken.id, status: "skipped", reason: `youtube_error_${code ?? "unknown"}` });
+  } catch (error) {
+    console.warn("[player] could not record skip:", error.message);
+  }
+  await nextSong();
+}
+
 /* -------------------------------------------------------------- player */
+
+async function emergencyActive() {
+  try {
+    const response = await fetch("/api/player", { cache: "no-store" });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return Boolean(data.device && data.device.emergency_stopped);
+  } catch {
+    return false;
+  }
+}
 
 async function nextSong() {
   if (busy) return;
@@ -168,14 +216,28 @@ async function nextSong() {
     if (!data.item) {
       currentSong = null;
       renderSong();
-      setState("Standby — waiting for requests");
+      const blocked = await emergencyActive();
+      setState(blocked ? "Emergency stop is active — an admin must resume playback" : "Standby — waiting for requests");
       return;
     }
     currentSong = data.item;
     renderSong();
-    if (ytPlayer && ytReady) ytPlayer.loadVideoById(currentSong.video_id);
-    setState("Playing");
-  } catch {
+    const song = currentSong;
+    if (ytPlayer && ytReady) {
+      ytPlayer.loadVideoById(song.video_id);
+      setState("Loading video…");
+    } else {
+      pendingVideoId = song.video_id;
+      setState("Loading video…");
+    }
+    clearTimeout(loadWatchdog);
+    loadWatchdog = setTimeout(() => {
+      if (currentSong === song && lastStateText !== "Playing") {
+        console.warn("[player] video never started:", song.video_id);
+        handleVideoError("timeout");
+      }
+    }, 15000);
+  } catch (error) {
     setState("Reconnecting…");
   } finally {
     busy = false;
@@ -201,6 +263,7 @@ async function heartbeat() {
         setState("Emergency stopped");
       } else if (command.command === "emergency_resume") {
         setState("Ready — emergency stop unlocked");
+        await nextSong();
       } else if (command.command === "pause") {
         if (ytPlayer && ytReady) ytPlayer.pauseVideo();
         setState("Paused");
