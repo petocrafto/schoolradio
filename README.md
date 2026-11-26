@@ -113,6 +113,20 @@ Deploying anywhere else that runs Node (Render, Railway, Fly.io, a school
 server) works unchanged with `npm start`, because `server.mjs` serves both the
 static site and the API.
 
+### Deploy from the terminal
+
+`scripts/deploy-vercel.mjs` automates steps 2–5 with the Vercel CLI:
+
+```bash
+npx vercel login                  # once, interactive device login
+node scripts/deploy-vercel.mjs    # link project, push env vars, deploy --prod
+```
+
+It reads the five variables from `.env.local` (never committed), writes them to
+the Vercel project for both `production` and `preview`, then prints the live
+URL. Pass `--project <name>` to choose a project name other than
+`school-radio`.
+
 
 ## API
 
