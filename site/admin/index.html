@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard · School Radio Admin</title>
+  <link rel="stylesheet" href="/assets/css/app.css">
+</head>
+<body class="admin-body">
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="app-main">
+      <header class="app-topbar" id="app-topbar"></header>
+      <div class="app-content">
+        <section class="kpi-grid" id="kpis" aria-label="Station summary">
+          <div class="card kpi"><div class="stat"><span class="stat-label">Loading</span><span class="skeleton skeleton-line" style="width:70px;height:26px"></span></div></div>
+          <div class="card kpi"><div class="stat"><span class="stat-label">Loading</span><span class="skeleton skeleton-line" style="width:70px;height:26px"></span></div></div>
+          <div class="card kpi"><div class="stat"><span class="stat-label">Loading</span><span class="skeleton skeleton-line" style="width:70px;height:26px"></span></div></div>
+          <div class="card kpi"><div class="stat"><span class="stat-label">Loading</span><span class="skeleton skeleton-line" style="width:70px;height:26px"></span></div></div>
+        </section>
+
+        <section class="grid grid-2">
+          <div class="card">
+            <div class="card-title"><div><span class="eyebrow" style="margin:0">Playback</span><h2 style="font-size:19px;margin:2px 0 0">Player controls</h2></div><span class="badge" id="player-state">—</span></div>
+            <div class="actions" id="command-actions">
+              <button class="btn btn-secondary" data-command="play" type="button">Play</button>
+              <button class="btn btn-secondary" data-command="pause" type="button">Pause</button>
+              <button class="btn btn-secondary" data-command="resume" type="button">Resume</button>
+              <button class="btn btn-secondary" data-command="next" type="button">Next</button>
+              <button class="btn btn-secondary" data-command="stop" type="button">Stop</button>
+              <button class="btn btn-danger" data-command="emergency_stop" id="emergency-btn" type="button">Emergency stop</button>
+            </div>
+            <p class="help" style="margin-top:12px">Commands are queued for the player and delivered on its next heartbeat (about every 3 seconds).</p>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><div><span class="eyebrow" style="margin:0">Today</span><h2 style="font-size:19px;margin:2px 0 0">Programme schedule</h2></div><a class="btn btn-ghost btn-sm" href="/admin/schedule">Manage</a></div>
+            <div id="today-schedule"><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">
+            <div><span class="eyebrow" style="margin:0">Moderation</span><h2 style="font-size:19px;margin:2px 0 0">Requests awaiting review</h2></div>
+            <a class="btn btn-ghost btn-sm" href="/admin/requests">Open queue of requests</a>
+          </div>
+          <div id="pending-list" class="stack"><div class="skeleton" style="height:74px"></div><div class="skeleton" style="height:74px"></div></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/vendor/supabase.js"></script>
+  <script type="module" src="/assets/js/admin-dashboard.js"></script>
+</body>
+</html>
