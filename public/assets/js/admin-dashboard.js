@@ -4,6 +4,9 @@ import { emptyState, initAdminShell, setLiveIndicator } from "./admin-shell.js";
 const kpis = document.querySelector("#kpis");
 const todaySchedule = document.querySelector("#today-schedule");
 const pendingList = document.querySelector("#pending-list");
+const onAir = document.querySelector("#on-air");
+const recentList = document.querySelector("#recent-list");
+const replayPrevious = document.querySelector("#replay-previous");
 const playerState = document.querySelector("#player-state");
 const commandActions = document.querySelector("#command-actions");
 const emergencyBtn = document.querySelector("#emergency-btn");
@@ -17,11 +20,21 @@ function renderKpis(data) {
   const online = device && device.last_seen_at && Date.now() - new Date(device.last_seen_at).getTime() < 15000;
   const stateText = online ? String(device.state || "online") : "Offline";
   const playingTitle = data.current && data.current.title ? data.current.title : "";
+  const progress = data.progress || null;
+  const position = progress && Number.isFinite(progress.position) ? progress.position : null;
+  const duration = progress && Number.isFinite(progress.duration) ? progress.duration : null;
+  const progressHint = position !== null && duration
+    ? `Playing: ${playingTitle || "studio playback"} · ${mmss(position)} / ${mmss(duration)}`
+    : playingTitle
+      ? `Playing: ${playingTitle}`
+      : device?.last_seen_at
+        ? `Last seen ${dateTimeOf(device.last_seen_at)}`
+        : "No heartbeat received";
   const cards = [
     {
       label: "Player",
       value: stateText,
-      hint: playingTitle ? `Playing: ${playingTitle}` : device?.last_seen_at ? `Last seen ${dateTimeOf(device.last_seen_at)}` : "No heartbeat received",
+      hint: progressHint,
       icon: "player",
       tone: online ? "accent" : "",
     },
@@ -112,10 +125,99 @@ async function moderate(id, status) {
   }
 }
 
+function mmss(total) {
+  if (!Number.isFinite(total) || total < 0) return "--:--";
+  const minutes = Math.floor(total / 60);
+  const seconds = Math.floor(total % 60);
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function renderOnAir(data) {
+  const current = data.current;
+  const progress = data.progress || null;
+  const state = progress ? String(progress.state || "") : "";
+  const position = progress && Number.isFinite(progress.position) ? progress.position : null;
+  const duration = progress && Number.isFinite(progress.duration) ? progress.duration : null;
+  const title = (progress && progress.title) || (current && current.title) || "";
+  const percent = position !== null && duration ? Math.min(100, Math.round((position / duration) * 100)) : null;
+  const finished = position !== null && duration !== null && duration > 0 && position >= duration - 1;
+  const stale = progress && progress.updatedAt ? Date.now() - new Date(progress.updatedAt).getTime() > 20000 : true;
+
+  let statusBadge = `<span class="badge">Idle</span>`;
+  if (finished) statusBadge = `<span class="badge teal">Finished</span>`;
+  else if (state === "playing") statusBadge = `<span class="badge accent">Playing</span>`;
+  else if (state === "paused") statusBadge = `<span class="badge warning">Paused</span>`;
+  else if (state === "emergency_stopped") statusBadge = `<span class="badge danger">Emergency</span>`;
+  else if (state === "ready" || state === "standby") statusBadge = `<span class="badge">Stopped</span>`;
+
+  const detail = [
+    progress && progress.test ? "test playback" : progress && progress.previous ? "replayed" : null,
+    stale ? "player not reporting" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  onAir.innerHTML = title
+    ? `<div class="list-item" style="border-color:rgba(182,242,74,.35);align-items:flex-start">
+         <span class="index" style="background:var(--accent);color:var(--accent-ink)">▶</span>
+         <span class="grow" style="display:grid;gap:6px">
+           <strong>${escapeHtml(title)}</strong>
+           <span class="muted tiny">${escapeHtml(current ? `${current.channel_name} · requested by ${current.requester_name}` : detail || "Studio playback")}</span>
+           <span class="row" style="gap:10px;align-items:center">
+             <span class="progress" style="flex:1;max-width:320px"><span style="width:${percent === null ? 0 : percent}%"></span></span>
+             <span class="mono tiny muted nowrap">${position === null ? "--:--" : mmss(position)} / ${duration === null ? "--:--" : mmss(duration)}</span>
+           </span>
+         </span>
+         ${statusBadge}
+       </div>`
+    : `<div class="empty">Nothing is playing right now.${data.lastFinished ? `<br><span class="tiny muted">Last finished: ${escapeHtml(data.lastFinished.title)} · ${escapeHtml(dateTimeOf(data.lastFinished.played_at))}</span>` : ""}</div>`;
+
+  const recent = data.recent || [];
+  recentList.innerHTML = recent.length
+    ? recent
+        .map(
+          (item) => `
+        <div class="list-item" data-video="${escapeHtml(item.video_id)}" data-title="${escapeHtml(item.title)}" data-channel="${escapeHtml(item.channel_name)}">
+          <span class="grow"><strong>${escapeHtml(item.title)}</strong><span class="muted tiny">${escapeHtml(item.channel_name)} · ${escapeHtml(dateTimeOf(item.played_at))} · ${escapeHtml(item.status === "played" ? "finished" : item.status)}</span></span>
+          <button class="btn btn-secondary btn-sm" data-act="replay" type="button">Replay</button>
+        </div>`,
+        )
+        .join("")
+    : emptyState("No songs have finished playing yet.");
+
+  recentList.querySelectorAll("[data-act='replay']").forEach((button) => {
+    button.addEventListener("click", () => {
+      const row = button.closest("[data-video]");
+      void replayTrack(row.dataset.video, row.dataset.title, row.dataset.channel, button);
+    });
+  });
+  replayPrevious.disabled = !recent.length;
+}
+
+async function replayTrack(videoId, title, channelName, button) {
+  if (busy) return;
+  busy = true;
+  if (button) button.disabled = true;
+  try {
+    await session.request("/api/admin/commands", {
+      method: "POST",
+      body: { command: "play", payload: { videoId, title, channelName, previous: true } },
+    });
+    toast(`Replaying “${title}”.`);
+    setTimeout(load, 3000);
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    busy = false;
+    if (button) button.disabled = false;
+  }
+}
+
 async function load() {
   try {
     const data = await session.request("/api/admin/overview");
     renderKpis(data);
+    renderOnAir(data);
     renderToday(data.todaySchedule);
     renderPending(data.pending);
   } catch (error) {
@@ -256,6 +358,22 @@ if (session) {
     }
   });
 
+  replayPrevious.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    replayPrevious.disabled = true;
+    try {
+      const result = await session.request("/api/admin/commands", { method: "POST", body: { command: "previous", payload: {} } });
+      toast(result.replaying ? `Replaying “${result.replaying.title}”.` : "Replay sent.");
+      setTimeout(load, 3000);
+    } catch (error) {
+      toast(error.message, "err");
+    } finally {
+      busy = false;
+      replayPrevious.disabled = false;
+    }
+  });
+
   await load();
-  setInterval(load, 20_000);
+  setInterval(load, 5_000);
 }

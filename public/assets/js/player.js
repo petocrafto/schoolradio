@@ -23,6 +23,8 @@ const resumeBtn = document.querySelector("#resume-btn");
 const stopBtn = document.querySelector("#stop-btn");
 const volumeInput = document.querySelector("#volume");
 const volumeValue = document.querySelector("#volume-value");
+const qualitySelect = document.querySelector("#quality");
+const qualityNote = document.querySelector("#quality-note");
 const clockElement = document.querySelector("#clock");
 const scheduleBadge = document.querySelector("#schedule-badge");
 const programName = document.querySelector("#program-name");
@@ -41,6 +43,7 @@ let pendingVideoId = null;
 let loadWatchdog = null;
 let unlocked = false;
 let volume = Number(localStorage.getItem("school-radio-volume") || 70);
+let quality = localStorage.getItem("school-radio-quality") || "default";
 let currentSong = null;
 let heartbeatTimer = null;
 let progressTimer = null;
@@ -64,24 +67,60 @@ function setDeviceState(text, online) {
   devicePillText.textContent = online ? "Online" : "Connecting";
 }
 
+/** Reads the real YouTube state instead of trusting the label text, so the
+    studio never sees "standby" while audio is still playing. */
 function playerStateForHeartbeat() {
+  if (ytPlayer && ytReady) {
+    let state = -1;
+    try {
+      state = ytPlayer.getPlayerState();
+    } catch {
+      state = -1;
+    }
+    if (state === 1) return "playing";
+    if (state === 2) return "paused";
+    if (state === 3) return "connecting";
+    if (state === 5) return currentSong ? "ready" : "standby";
+  }
   const value = lastStateText.toLowerCase();
   if (value.indexOf("emergency") !== -1) return "emergency_stopped";
-  if (value.indexOf("playing") === 0) return "playing";
   if (value.indexOf("paused") === 0) return "paused";
   if (value.indexOf("connecting") === 0) return "connecting";
   if (value.indexOf("standby") !== -1) return "standby";
   return "ready";
 }
 
+/** Current position and duration in seconds, or nulls when unavailable. */
+function playbackProgress() {
+  if (!ytPlayer || !ytReady) return { position: null, duration: null };
+  try {
+    const position = Number(ytPlayer.getCurrentTime());
+    const duration = Number(ytPlayer.getDuration());
+    return {
+      position: Number.isFinite(position) ? Math.max(0, Math.round(position)) : null,
+      duration: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
+    };
+  } catch {
+    return { position: null, duration: null };
+  }
+}
+
 function renderSong() {
   if (currentSong) {
     songTitle.textContent = currentSong.title;
-    songMeta.textContent = currentSong.test
-      ? `${currentSong.channel_name || "YouTube"} · test playback from the studio`
-      : `${currentSong.channel_name} · requested by ${currentSong.requester_name}`;
-    playbackBadge.textContent = currentSong.test ? "TEST" : "LIVE";
-    playbackBadge.className = currentSong.test ? "badge warning" : "badge accent";
+    if (currentSong.test) {
+      songMeta.textContent = `${currentSong.channel_name || "YouTube"} · test playback from the studio`;
+      playbackBadge.textContent = "TEST";
+      playbackBadge.className = "badge warning";
+    } else if (currentSong.previous) {
+      songMeta.textContent = `${currentSong.channel_name} · replayed by the studio`;
+      playbackBadge.textContent = "REPLAY";
+      playbackBadge.className = "badge teal";
+    } else {
+      songMeta.textContent = `${currentSong.channel_name} · requested by ${currentSong.requester_name}`;
+      playbackBadge.textContent = "LIVE";
+      playbackBadge.className = "badge accent";
+    }
   } else {
     songTitle.textContent = "School Radio";
     songMeta.textContent = "Waiting for the studio.";
@@ -138,6 +177,7 @@ async function initYouTube() {
       onReady: () => {
         ytReady = true;
         ytPlayer.setVolume(volume);
+        applyQuality(quality);
         if (pendingVideoId) {
           const videoId = pendingVideoId;
           pendingVideoId = null;
@@ -238,6 +278,7 @@ function startVideo(song) {
   clearTimeout(loadWatchdog);
   if (ytPlayer && ytReady) {
     ytPlayer.loadVideoById(song.video_id);
+    applyQuality(quality);
   } else {
     pendingVideoId = song.video_id;
   }
@@ -325,10 +366,25 @@ function maybeAutoPlay() {
 async function heartbeat() {
   if (!alive) return;
   try {
+    // Never report idle while audio is still running.
+    if (!currentSong && ytPlayer && ytReady) {
+      try {
+        if (ytPlayer.getPlayerState() === 1) ytPlayer.stopVideo();
+      } catch {
+        /* ignore */
+      }
+    }
+    const progress = playbackProgress();
     const data = await callPlayer("heartbeat", {
       deviceId: deviceId,
       state: playerStateForHeartbeat(),
       requestId: currentSong ? currentSong.id : null,
+      position: progress.position,
+      duration: progress.duration,
+      title: currentSong ? currentSong.title : null,
+      videoId: currentSong ? currentSong.video_id : null,
+      test: currentSong ? Boolean(currentSong.test) : false,
+      previous: currentSong ? Boolean(currentSong.previous) : false,
     });
     setDeviceState("Connected · " + clockFormat(new Date()), true);
     const commands = data.commands || [];
@@ -365,13 +421,15 @@ async function heartbeat() {
         const payload = command.payload || {};
         const videoId = typeof payload.videoId === "string" ? payload.videoId : "";
         if (/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+          const isTest = payload.test === true;
           startVideo({
             id: null,
             video_id: videoId,
-            title: typeof payload.title === "string" && payload.title ? payload.title : "Test video",
+            title: typeof payload.title === "string" && payload.title ? payload.title : isTest ? "Test video" : "Studio replay",
             channel_name: typeof payload.channelName === "string" ? payload.channelName : "YouTube",
-            requester_name: "Studio test",
-            test: true,
+            requester_name: isTest ? "Studio test" : "Studio replay",
+            test: isTest,
+            previous: payload.previous === true,
           });
         } else {
           await nextSong();
@@ -409,6 +467,40 @@ function applyVolume(value) {
   volumeValue.textContent = volume + "%";
   localStorage.setItem("school-radio-volume", String(volume));
   if (ytPlayer && ytReady) ytPlayer.setVolume(volume);
+}
+
+/** Pins the YouTube player to the chosen resolution. YouTube ignores levels the
+    video does not offer, so asking for 1080p on a 360p upload simply stays lower. */
+function applyQuality(value) {
+  quality = value || "default";
+  qualitySelect.value = quality;
+  localStorage.setItem("school-radio-quality", quality);
+  if (!ytPlayer || !ytReady) return;
+  try {
+    if (typeof ytPlayer.setPlaybackQualityRange === "function") ytPlayer.setPlaybackQualityRange(quality, quality);
+    ytPlayer.setPlaybackQuality(quality);
+  } catch (error) {
+    console.warn("[player] could not set quality:", error.message);
+  }
+  const labels = { hd1080: "1080p", hd720: "720p", large: "480p", medium: "360p", small: "240p", tiny: "144p" };
+  qualityNote.textContent = quality === "default" ? "auto" : `requested ${labels[quality] || quality}`;
+  setTimeout(refreshQualityNote, 2500);
+}
+
+function refreshQualityNote() {
+  if (!qualityNote) return;
+  const labels = { hd1080: "1080p", hd720: "720p", large: "480p", medium: "360p", small: "240p", tiny: "144p", highres: "Highest", default: "auto" };
+  let actual = "";
+  try {
+    actual = ytPlayer && ytReady && typeof ytPlayer.getPlaybackQuality === "function" ? ytPlayer.getPlaybackQuality() : "";
+  } catch {
+    actual = "";
+  }
+  if (actual && actual !== "unknown") {
+    qualityNote.textContent = `now ${labels[actual] || actual}`;
+    return;
+  }
+  qualityNote.textContent = quality === "default" ? "auto" : `requested ${labels[quality] || quality}`;
 }
 
 /* ------------------------------------------------------------ schedule */
@@ -555,6 +647,7 @@ stopBtn.addEventListener("click", () => {
 });
 
 volumeInput.addEventListener("input", (event) => applyVolume(Number(event.target.value)));
+qualitySelect.addEventListener("change", (event) => applyQuality(event.target.value));
 
 disconnectBtn.addEventListener("click", () => {
   stopTimers();
@@ -578,5 +671,6 @@ unlocked = localStorage.getItem(UNLOCK_KEY) === "1";
 primaryBtn.textContent = unlocked ? "Next song" : "Start playback";
 volumeInput.value = String(volume);
 volumeValue.textContent = volume + "%";
+qualitySelect.value = quality;
 clockElement.textContent = clockFormat(new Date());
 connect();

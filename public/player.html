@@ -74,6 +74,19 @@
             <input type="range" id="volume" min="0" max="100" value="70" aria-label="Volume">
             <span class="tiny muted mono nowrap" id="volume-value">70%</span>
           </div>
+          <div class="row" style="margin-top:14px;gap:10px;flex-wrap:wrap">
+            <span class="tiny muted nowrap">Video quality</span>
+            <select id="quality" aria-label="Video quality" style="max-width:170px">
+              <option value="default">Auto</option>
+              <option value="hd1080">1080p</option>
+              <option value="hd720">720p</option>
+              <option value="large">480p</option>
+              <option value="medium">360p</option>
+              <option value="small">240p</option>
+              <option value="tiny">144p</option>
+            </select>
+            <span class="tiny muted" id="quality-note"></span>
+          </div>
         </div>
       </section>
 
