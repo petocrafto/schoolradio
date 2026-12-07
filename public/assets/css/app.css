@@ -17,12 +17,10 @@
   --accent-soft: #26331a;
   --accent-ink: #131a08;
   --teal: #5eead4;
-  --blue: #7dd3fc;
   --danger: #f87171;
   --danger-soft: #3a1717;
   --warning: #fbbf24;
   --radius: 16px;
-  --radius-sm: 10px;
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
   --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.22);
   --ring: 0 0 0 3px rgba(182, 242, 74, 0.22);
@@ -67,7 +65,6 @@ code, .mono { font-family: var(--mono); }
 
 .container { width: min(1180px, calc(100% - 40px)); margin-inline: auto; }
 .page { padding: 44px 0 80px; }
-.page-tight { padding-top: 28px; }
 .stack { display: grid; gap: 18px; }
 .row { display: flex; align-items: center; gap: 14px; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -75,7 +72,6 @@ code, .mono { font-family: var(--mono); }
 .grid { display: grid; gap: 16px; }
 .grid-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 .grid-3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.grid-4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .spacer { flex: 1; }
 .center { text-align: center; }
 .muted { color: var(--muted); }
@@ -169,7 +165,6 @@ code, .mono { font-family: var(--mono); }
   box-shadow: var(--shadow-soft);
 }
 .card-flat { box-shadow: none; }
-.card-pad-sm { padding: 16px; }
 .card-hover { transition: transform 0.18s ease, border-color 0.18s ease; }
 .card-hover:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .card-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
@@ -228,7 +223,6 @@ code, .mono { font-family: var(--mono); }
 .btn.btn-danger { background: var(--danger-soft); border-color: #632424; color: #fecaca; }
 .btn.btn-danger:hover { background: #4a1d1d; }
 .btn-sm { padding: 7px 12px; font-size: 12.5px; border-radius: 9px; }
-.btn-icon { padding: 9px; width: 38px; height: 38px; }
 .btn-block { width: 100%; }
 
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -236,7 +230,7 @@ code, .mono { font-family: var(--mono); }
 /* ------------------------------------------------------------- fields */
 
 .field { display: grid; gap: 7px; margin: 0 0 14px; }
-.field > span, .field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+.field > span { font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
 .input, .field input, .field select, .field textarea, select, input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], input[type="time"], input[type="search"] {
   width: 100%;
   background: var(--bg-soft);
@@ -250,7 +244,6 @@ code, .mono { font-family: var(--mono); }
 .field input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 .field-inline { display: flex; align-items: center; gap: 10px; }
 .field-inline input { width: auto; }
-.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .help { color: var(--muted-2); font-size: 12.5px; margin-top: 4px; }
 .form-error { color: #fecaca; background: var(--danger-soft); border: 1px solid #632424; border-radius: 10px; padding: 10px 13px; font-size: 13.5px; }
 .form-ok { color: #d9f99d; background: var(--accent-soft); border: 1px solid rgba(182, 242, 74, 0.3); border-radius: 10px; padding: 10px 13px; font-size: 13.5px; }
@@ -351,7 +344,6 @@ table.table { width: 100%; border-collapse: collapse; min-width: 620px; backgrou
 .list-item .grow { min-width: 0; flex: 1; }
 .list-item strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.thumb { width: 84px; height: 48px; border-radius: 8px; object-fit: cover; background: var(--surface-3); flex: none; }
 
 /* ---------------------------------------------------------- search UI */
 
@@ -635,7 +627,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   .topnav a.hide-sm { display: none; }
   .page { padding: 28px 0 60px; }
   .card { padding: 17px; }
-  .field-row { grid-template-columns: 1fr; }
   .hero h1 { font-size: clamp(34px, 11vw, 48px); }
   .hero p.lead { font-size: 15.5px; }
   .list-item { padding: 11px 12px; }

@@ -10,7 +10,6 @@
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
-    "test": "node server.mjs --self-test",
-    "deploy": "node scripts/deploy-vercel.mjs"
+    "test": "node server.mjs --self-test"
   }
 }

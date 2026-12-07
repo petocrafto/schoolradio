@@ -10,7 +10,7 @@ No build step, no framework, no bundler. `node server.mjs` serves the site and t
 server.mjs                  Local/self-hosted Node server: static files + JSON API
 lib/core.mjs                Shared API router (env, Supabase, validation, handlers)
 lib/vercel.mjs              Adapter that exposes the router as a Vercel function
-api/                        One Vercel function per endpoint (see API table)
+api/[...path].js            Single Vercel catch-all function for /api/*
 public/                     Everything the browser loads
   index.html                Landing page (now playing, programme, next songs)
   queue.html                Public queue and recent history
@@ -26,8 +26,9 @@ vercel.json                 cleanUrls, function limits, security headers
 ```
 
 The same `lib/core.mjs` router powers both hosts: `server.mjs` for a normal Node
-process, and `api/*.js` for Vercel serverless functions. There is no duplicated
-API logic.
+process, and `api/[...path].js` on Vercel. One catch-all function keeps the
+deployment at a single serverless function (the Hobby plan allows 12), while
+every endpoint in the API table below still resolves.
 
 ## Requirements
 
@@ -81,14 +82,14 @@ Open `http://localhost:3000`. Admin sign-in is at `/admin/`.
 ## Deploy to Vercel
 
 `server.mjs` is a long-running HTTP server, which Vercel does not run. The
-repository therefore ships both targets in the layouts Vercel detects by
-default: static files in `public/`, one serverless function per endpoint in
-`api/`, and both backed by `lib/core.mjs`.
+repository therefore ships both targets: static files in `public/` and one
+catch-all serverless function in `api/[...path].js`, both backed by
+`lib/core.mjs`.
 
 1. Push the repository to GitHub.
 2. In Vercel: **Add New → Project → Import** the repository.
-3. Framework preset: **Other**. Build command empty, output directory default
-   (`public`). `vercel.json` adds `cleanUrls`, function limits, and headers.
+3. Application preset: **Other**. Build command empty, output directory `public`.
+   `vercel.json` adds `cleanUrls`, function limits, and headers.
 4. Add the environment variables from the table above under
    **Settings → Environment Variables** (Production and Preview):
    `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
@@ -99,11 +100,12 @@ Notes specific to Vercel:
 
 - `.env.local` is ignored by `.gitignore` and never read in the cloud; the
   dashboard variables are used instead.
-- Static pages are served by the CDN; only `/api/*` runs as functions.
+- Static pages are served by the CDN; only `/api/*` runs as a function.
+- The deployment contains exactly one serverless function, so it stays under the
+  Hobby plan limit of 12.
 - `cleanUrls` is enabled, so `/admin/schedule` works without `.html`.
-- Functions run in the Node.js runtime (Node 20+), region defaults to the
-  project's region. Put the project in a region close to your Supabase project
-  to keep API latency low.
+- Functions run on Node.js (the `engines` field pins 22.x). Put the project in a
+  region close to your Supabase project to keep API latency low.
 - The player and the queue use Supabase Realtime directly from the browser, so
   no websocket support is needed on Vercel.
 - Free-tier functions are stateless between invocations: the YouTube search
@@ -112,21 +114,6 @@ Notes specific to Vercel:
 Deploying anywhere else that runs Node (Render, Railway, Fly.io, a school
 server) works unchanged with `npm start`, because `server.mjs` serves both the
 static site and the API.
-
-### Deploy from the terminal
-
-`scripts/deploy-vercel.mjs` automates steps 2–5 with the Vercel CLI:
-
-```bash
-npx vercel login                  # once, interactive device login
-node scripts/deploy-vercel.mjs    # link project, push env vars, deploy --prod
-```
-
-It reads the five variables from `.env.local` (never committed), writes them to
-the Vercel project for both `production` and `preview`, then prints the live
-URL. Pass `--project <name>` to choose a project name other than
-`school-radio`.
-
 
 ## API
 

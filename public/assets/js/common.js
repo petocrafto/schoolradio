@@ -5,7 +5,7 @@ const CONFIG_URL = "/api/config";
 let configPromise = null;
 let client = null;
 
-export function getConfig() {
+function getConfig() {
   if (!configPromise) {
     configPromise = fetch(CONFIG_URL, { headers: { accept: "application/json" } })
       .then((response) => {
@@ -29,7 +29,7 @@ export async function getSupabase() {
   return client;
 }
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(message, status) {
     super(message);
     this.status = status;
@@ -65,7 +65,6 @@ export async function api(path, options = {}) {
 
 /* ------------------------------------------------------------- format */
 
-const jakartaDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" });
 const jakartaTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const jakartaClock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const jakartaFull = new Intl.DateTimeFormat("en-GB", {
@@ -80,7 +79,7 @@ const jakartaFull = new Intl.DateTimeFormat("en-GB", {
 
 export const clockFormat = (date) => jakartaClock.format(date);
 
-export function timeOf(value) {
+function timeOf(value) {
   return jakartaTime.format(new Date(value));
 }
 
@@ -96,17 +95,8 @@ export function shortDate(value) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short" }).format(new Date(`${value}T00:00:00+07:00`));
 }
 
-export function todayJakarta() {
-  const parts = Object.fromEntries(jakartaDate.formatToParts(new Date()).filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
-
 export const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 export const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
-export function weekdayOf(date) {
-  return new Date(`${date}T00:00:00Z`).getUTCDay();
-}
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -188,6 +178,3 @@ export function setStatus(element, message, type = "muted") {
   element.hidden = !message;
 }
 
-export function skeletonRows(count, height = 74) {
-  return Array.from({ length: count }, () => `<div class="skeleton" style="height:${height}px"></div>`).join("");
-}

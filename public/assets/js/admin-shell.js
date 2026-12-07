@@ -22,16 +22,6 @@ const NAV = [
   { id: "settings", label: "Settings", href: "/admin/settings", icon: "settings" },
 ];
 
-const STORAGE_KEY = "school-radio-admin";
-
-export function readAdminCache() {
-  try {
-    return JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "null");
-  } catch {
-    return null;
-  }
-}
-
 function initials(email) {
   const value = (email || "?").split("@")[0];
   return value.slice(0, 2).toUpperCase();
@@ -96,7 +86,6 @@ export async function initAdminShell({ active, title, subtitle }) {
       </div>`;
     sidebar.querySelector("#sign-out").addEventListener("click", async () => {
       await db.auth.signOut();
-      sessionStorage.removeItem(STORAGE_KEY);
       location.replace("/admin/login");
     });
   }
@@ -136,6 +125,3 @@ export function emptyState(message, action) {
   return `<div class="empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>${escapeHtml(message)}</span>${action || ""}</div>`;
 }
 
-export function skeleton(count, height = 70) {
-  return Array.from({ length: count }, () => `<div class="skeleton" style="height:${height}px"></div>`).join("");
-}
