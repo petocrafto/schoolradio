@@ -10,7 +10,7 @@ No build step, no framework, no bundler. `node server.mjs` serves the site and t
 server.mjs                  Local/self-hosted Node server: static files + JSON API
 lib/core.mjs                Shared API router (env, Supabase, validation, handlers)
 lib/vercel.mjs              Adapter that exposes the router as a Vercel function
-api/[...path].js            Single Vercel catch-all function for /api/*
+api/index.js                Single Vercel function serving /api/* (see rewrites)
 public/                     Everything the browser loads
   index.html                Landing page (now playing, programme, next songs)
   queue.html                Public queue and recent history
@@ -26,9 +26,9 @@ vercel.json                 cleanUrls, function limits, security headers
 ```
 
 The same `lib/core.mjs` router powers both hosts: `server.mjs` for a normal Node
-process, and `api/[...path].js` on Vercel. One catch-all function keeps the
-deployment at a single serverless function (the Hobby plan allows 12), while
-every endpoint in the API table below still resolves.
+process, and `api/index.js` on Vercel. A rewrite sends every `/api/*` request
+to that one function, keeping the deployment at a single serverless function
+(the Hobby plan allows 12) while every endpoint in the API table still resolves.
 
 ## Requirements
 
@@ -82,9 +82,9 @@ Open `http://localhost:3000`. Admin sign-in is at `/admin/`.
 ## Deploy to Vercel
 
 `server.mjs` is a long-running HTTP server, which Vercel does not run. The
-repository therefore ships both targets: static files in `public/` and one
-catch-all serverless function in `api/[...path].js`, both backed by
-`lib/core.mjs`.
+repository therefore ships both targets: static files in `public/` and a single
+serverless function in `api/index.js`, reached through the `/api/(.*)` rewrite in
+`vercel.json`. Both are backed by `lib/core.mjs`.
 
 1. Push the repository to GitHub.
 2. In Vercel: **Add New → Project → Import** the repository.

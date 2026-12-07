@@ -3,11 +3,11 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "trailingSlash": false,
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" }
+  ],
   "functions": {
-    "api/*.js": {
-      "maxDuration": 30
-    },
-    "api/**/*.js": {
+    "api/index.js": {
       "maxDuration": 30
     }
   },
