@@ -133,6 +133,7 @@ const CLAIM_REASONS = {
   emergency: "Player is idle: emergency stop is active.",
   busy: "Another player device is currently on air.",
   stopped: "Player was stopped from the studio. Press Play to resume.",
+  session_ended: "Player is idle: the programme session ended.",
 };
 
 function mmss(total) {

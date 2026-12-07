@@ -55,6 +55,11 @@ let busy = false;
 let lastClaimAt = 0;
 let stoppedByUser = false;
 let lastClaimReason = "";
+let scheduleState = null;
+let sessionKey = null;
+let sessionBound = false;
+let sessionEndTimer = null;
+let autoStoppedForSession = false;
 
 /* ------------------------------------------------------------- helpers */
 
@@ -86,6 +91,7 @@ function playerStateForHeartbeat() {
   }
   const value = lastStateText.toLowerCase();
   if (value.indexOf("emergency") !== -1) return "emergency_stopped";
+  if (value.indexOf("programme ended") !== -1) return "standby";
   if (value.indexOf("paused") === 0) return "paused";
   if (value.indexOf("connecting") === 0) return "connecting";
   if (value.indexOf("standby") !== -1) return "standby";
@@ -194,7 +200,11 @@ async function initYouTube() {
           void handleEnded();
           return;
         }
-        if (event.data === window.YT.PlayerState.PAUSED) setState("Paused");
+        if (event.data === window.YT.PlayerState.PAUSED) {
+          // pauseVideo() inside stopPlayback fires this event; keep the stop reason.
+          if (currentSong) setState("Paused");
+          return;
+        }
         if (event.data === window.YT.PlayerState.PLAYING) {
           clearTimeout(loadWatchdog);
           loadWatchdog = null;
@@ -265,6 +275,9 @@ async function handleVideoError(code) {
 /** Loads a video into the player, whether or not the iframe is ready yet. */
 function startVideo(song) {
   stoppedByUser = false;
+  autoStoppedForSession = false;
+  sessionBound = Boolean(scheduleState && scheduleState.active);
+  sessionKey = scheduleState && scheduleState.active ? sessionIdentity(scheduleState.active) : null;
   currentSong = song;
   renderSong();
   clearTimeout(loadWatchdog);
@@ -295,12 +308,18 @@ function startVideo(song) {
 }
 
 /** Fully stops playback: silences the iframe, forgets pending loads, and records
-    the request so it does not linger as "playing" in the database. */
-async function stopPlayback(reason, { record = true } = {}) {
+    the request so it does not linger as "playing" in the database.
+    `markStopped: false` is used for schedule-driven stops, so autoplay can pick
+    up again when the next programme starts. */
+async function stopPlayback(reason, { record = true, markStopped = true } = {}) {
   clearTimeout(loadWatchdog);
   loadWatchdog = null;
   pendingVideoId = null;
-  stoppedByUser = true;
+  if (markStopped) stoppedByUser = true;
+  if (reason === "session_ended") {
+    stoppedByUser = true;
+    autoStoppedForSession = true;
+  }
   const stopped = currentSong;
   currentSong = null;
 
@@ -315,9 +334,9 @@ async function stopPlayback(reason, { record = true } = {}) {
     }
   }
 
-  lastClaimReason = "stopped";
+  lastClaimReason = reason === "session_ended" ? "session_ended" : "stopped";
   renderSong();
-  setState("Stopped");
+  setState(reason === "session_ended" ? "Programme ended" : "Stopped");
   if (!record || !stopped || stopped.test || !stopped.id) return;
   try {
     await callPlayer("finish", { requestId: stopped.id, status: "skipped", reason });
@@ -511,6 +530,54 @@ function refreshQualityNote() {
 
 /* ------------------------------------------------------------ schedule */
 
+/** Identifies a programme session so a change is detectable. */
+function sessionIdentity(active) {
+  return active ? `${active.start}|${active.end}|${active.programName}` : null;
+}
+
+/** Applies a schedule payload and enforces the session boundary. */
+function applySchedule(data) {
+  renderSchedule(data);
+  const active = data && data.active ? sessionIdentity(data.active) : null;
+  if (active && autoStoppedForSession) {
+    // A new programme started: let autoplay pick the queue up again.
+    autoStoppedForSession = false;
+    stoppedByUser = false;
+  }
+  if (!sessionBound) return;
+  if (active && active === sessionKey) return;
+  sessionBound = false;
+  sessionKey = null;
+  if (currentSong) void stopPlayback("session_ended", { markStopped: false });
+}
+
+/** Stops a track the moment its programme session ends (or is replaced). */
+async function handleSessionBoundary() {
+  sessionEndTimer = null;
+  if (!alive) return;
+  let data = null;
+  try {
+    data = await api("/api/player/schedule");
+  } catch {
+    data = null;
+  }
+  if (data) applySchedule(data);
+  else armSessionTimer(scheduleState && scheduleState.active);
+}
+
+/** Arms a timer for the exact end of the active session, with a safety poll. */
+function armSessionTimer(active) {
+  clearTimeout(sessionEndTimer);
+  sessionEndTimer = null;
+  if (!active || !active.end) return;
+  const delay = new Date(active.end).getTime() - Date.now();
+  if (!Number.isFinite(delay)) return;
+  const wait = Math.max(500, Math.min(delay + 1500, 2_000_000_000));
+  sessionEndTimer = setTimeout(() => {
+    void handleSessionBoundary();
+  }, wait);
+}
+
 function renderSchedule(data) {
   if (!data) {
     scheduleBadge.textContent = "Unavailable";
@@ -519,6 +586,8 @@ function renderSchedule(data) {
     programTimes.textContent = "";
     return;
   }
+  scheduleState = data;
+  armSessionTimer(data.active);
   if (data.active) {
     scheduleBadge.textContent = "LIVE";
     scheduleBadge.className = "badge accent";
@@ -543,7 +612,7 @@ function nextLabel(item) {
 
 async function loadSchedule() {
   try {
-    renderSchedule(await api("/api/player/schedule"));
+    applySchedule(await api("/api/player/schedule"));
   } catch {
     renderSchedule(null);
   }
@@ -558,7 +627,7 @@ function startTimers() {
   heartbeatTimer = setInterval(heartbeat, 3000);
   progressTimer = setInterval(tickProgress, 1000);
   loadSchedule();
-  scheduleTimer = setInterval(loadSchedule, 30_000);
+  scheduleTimer = setInterval(loadSchedule, 15_000);
   clockTimer = setInterval(() => {
     clockElement.textContent = clockFormat(new Date());
   }, 1000);
@@ -571,7 +640,8 @@ function stopTimers() {
   clearInterval(progressTimer);
   clearInterval(scheduleTimer);
   clearInterval(clockTimer);
-  heartbeatTimer = progressTimer = scheduleTimer = clockTimer = null;
+  clearTimeout(sessionEndTimer);
+  heartbeatTimer = progressTimer = scheduleTimer = clockTimer = sessionEndTimer = null;
 }
 
 async function connect() {
