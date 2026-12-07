@@ -53,6 +53,8 @@ let alive = false;
 let lastStateText = "Connecting";
 let busy = false;
 let lastClaimAt = 0;
+let stoppedByUser = false;
+let lastClaimReason = "";
 
 /* ------------------------------------------------------------- helpers */
 
@@ -260,19 +262,9 @@ async function handleVideoError(code) {
 
 /* -------------------------------------------------------------- player */
 
-async function emergencyActive() {
-  try {
-    const response = await fetch("/api/player", { cache: "no-store" });
-    if (!response.ok) return false;
-    const data = await response.json();
-    return Boolean(data.device && data.device.emergency_stopped);
-  } catch {
-    return false;
-  }
-}
-
 /** Loads a video into the player, whether or not the iframe is ready yet. */
 function startVideo(song) {
+  stoppedByUser = false;
   currentSong = song;
   renderSong();
   clearTimeout(loadWatchdog);
@@ -308,6 +300,7 @@ async function stopPlayback(reason, { record = true } = {}) {
   clearTimeout(loadWatchdog);
   loadWatchdog = null;
   pendingVideoId = null;
+  stoppedByUser = true;
   const stopped = currentSong;
   currentSong = null;
 
@@ -322,6 +315,7 @@ async function stopPlayback(reason, { record = true } = {}) {
     }
   }
 
+  lastClaimReason = "stopped";
   renderSong();
   setState("Stopped");
   if (!record || !stopped || stopped.test || !stopped.id) return;
@@ -332,17 +326,19 @@ async function stopPlayback(reason, { record = true } = {}) {
   }
 }
 
-async function nextSong() {
+/** Claims the next approved request. `force` bypasses the programme guide and is
+    used when the studio explicitly asks for playback. */
+async function nextSong(force = false) {
   if (busy) return;
   busy = true;
   lastClaimAt = Date.now();
   try {
-    const data = await callPlayer("claim");
+    const data = await callPlayer("claim", { deviceId, force });
+    lastClaimReason = data.reason || "";
     if (!data.item) {
       currentSong = null;
       renderSong();
-      const blocked = await emergencyActive();
-      setState(blocked ? "Emergency stop is active — an admin must resume playback" : "Standby — waiting for requests");
+      setState(claimMessage(data.reason));
       return;
     }
     startVideo(data.item);
@@ -353,11 +349,20 @@ async function nextSong() {
   }
 }
 
+/** Turns the server's reason into a message the studio can act on. */
+function claimMessage(reason) {
+  if (reason === "emergency") return "Emergency stop is active — an admin must resume playback";
+  if (reason === "empty_queue") return "Standby — no approved requests in the queue";
+  if (reason === "busy") return "Another player is on air";
+  if (reason === "no_session") return "No active programme — press Start playback to play anyway";
+  return "Standby — waiting for requests";
+}
+
 /** Picks up new approved requests automatically while the player is idle.
     Browsers block audio until a user gesture, so claiming waits for the
     one-time "Start playback" click (remembered in localStorage). */
 function maybeAutoPlay() {
-  if (!alive || busy || currentSong || !unlocked) return;
+  if (!alive || busy || currentSong || !unlocked || stoppedByUser) return;
   if (lastStateText.toLowerCase().indexOf("emergency") !== -1) return;
   if (Date.now() - lastClaimAt < 8000) return;
   void nextSong();
@@ -385,6 +390,7 @@ async function heartbeat() {
       videoId: currentSong ? currentSong.video_id : null,
       test: currentSong ? Boolean(currentSong.test) : false,
       previous: currentSong ? Boolean(currentSong.previous) : false,
+      note: currentSong ? "" : lastClaimReason,
     });
     setDeviceState("Connected · " + clockFormat(new Date()), true);
     const commands = data.commands || [];
@@ -394,7 +400,7 @@ async function heartbeat() {
         setState("Emergency stopped");
       } else if (command.command === "emergency_resume") {
         setState("Ready — emergency stop unlocked");
-        await nextSong();
+        await nextSong(true);
       } else if (command.command === "pause") {
         if (ytPlayer && ytReady) ytPlayer.pauseVideo();
         setState("Paused");
@@ -403,7 +409,7 @@ async function heartbeat() {
           ytPlayer.playVideo();
           setState("Playing");
         } else {
-          await nextSong();
+          await nextSong(true);
         }
       } else if (command.command === "stop") {
         await stopPlayback("stopped_by_admin");
@@ -416,7 +422,7 @@ async function heartbeat() {
           }
         }
         currentSong = null;
-        await nextSong();
+        await nextSong(true);
       } else if (command.command === "play") {
         const payload = command.payload || {};
         const videoId = typeof payload.videoId === "string" ? payload.videoId : "";
@@ -432,7 +438,7 @@ async function heartbeat() {
             previous: payload.previous === true,
           });
         } else {
-          await nextSong();
+          await nextSong(true);
         }
       } else if (command.command === "volume") {
         const value = Number(command.payload && command.payload.volume);
@@ -619,13 +625,14 @@ primaryBtn.addEventListener("click", async () => {
     primaryBtn.textContent = "Next song";
     setState("Autoplay authorized");
   }
+  stoppedByUser = false;
   // A song may already be loaded but held by the autoplay policy.
   if (ytPlayer && ytReady && currentSong) {
     ytPlayer.playVideo();
     setState("Playing");
     return;
   }
-  await nextSong();
+  await nextSong(true);
 });
 
 pauseBtn.addEventListener("click", () => {
@@ -634,12 +641,13 @@ pauseBtn.addEventListener("click", () => {
 });
 
 resumeBtn.addEventListener("click", async () => {
+  stoppedByUser = false;
   if (ytPlayer && ytReady && currentSong) {
     ytPlayer.playVideo();
     setState("Playing");
     return;
   }
-  await nextSong();
+  await nextSong(true);
 });
 
 stopBtn.addEventListener("click", () => {

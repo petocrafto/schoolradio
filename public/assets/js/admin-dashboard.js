@@ -127,6 +127,14 @@ async function moderate(id, status) {
   }
 }
 
+const CLAIM_REASONS = {
+  no_session: "Player is idle: no programme is running right now. Use Test playback or Play to start anyway.",
+  empty_queue: "Player is idle: the approved queue is empty.",
+  emergency: "Player is idle: emergency stop is active.",
+  busy: "Another player device is currently on air.",
+  stopped: "Player was stopped from the studio. Press Play to resume.",
+};
+
 function mmss(total) {
   if (!Number.isFinite(total) || total < 0) return "--:--";
   const minutes = Math.floor(total / 60);
@@ -152,12 +160,14 @@ function renderOnAir(data) {
   else if (state === "emergency_stopped") statusBadge = `<span class="badge danger">Emergency</span>`;
   else if (state === "ready" || state === "standby") statusBadge = `<span class="badge">Stopped</span>`;
 
+  const reason = progress && progress.note ? String(progress.note) : "";
   const detail = [
     progress && progress.test ? "test playback" : progress && progress.previous ? "replayed" : null,
     stale ? "player not reporting" : null,
   ]
     .filter(Boolean)
     .join(" · ");
+  const reasonLine = reason ? `<br><span class="tiny" style="color:var(--warning)">${escapeHtml(CLAIM_REASONS[reason] || reason)}</span>` : "";
 
   onAir.innerHTML = title
     ? `<div class="list-item" style="border-color:rgba(182,242,74,.35);align-items:flex-start">
@@ -172,7 +182,7 @@ function renderOnAir(data) {
          </span>
          ${statusBadge}
        </div>`
-    : `<div class="empty">Nothing is playing right now.${data.lastFinished ? `<br><span class="tiny muted">Last finished: ${escapeHtml(data.lastFinished.title)} · ${escapeHtml(dateTimeOf(data.lastFinished.played_at))}</span>` : ""}</div>`;
+    : `<div class="empty">Nothing is playing right now.${reasonLine}${data.lastFinished ? `<br><span class="tiny muted">Last finished: ${escapeHtml(data.lastFinished.title)} · ${escapeHtml(dateTimeOf(data.lastFinished.played_at))}</span>` : ""}</div>`;
 
   const recent = data.recent || [];
   recentList.innerHTML = recent.length
