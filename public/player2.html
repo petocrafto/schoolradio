@@ -71,7 +71,6 @@
         <button class="btn btn-lg" id="btn-resume" type="button" disabled>RESUME</button>
         <button class="btn btn-danger btn-lg" id="btn-stop" type="button" disabled>STOP</button>
       </div>
-      <p class="override"><button class="btn btn-ghost btn-sm override-btn" id="btn-play-anyway" type="button" hidden>Play anyway (outside programme hours)</button></p>
 
       <div class="field">
         <label class="lbl" for="volume">Volume <span class="mono" id="volume-value">70%</span></label>
@@ -92,22 +91,31 @@
     </section>
 
     <section class="card">
-      <h2 class="card-h">Schedule <span class="mono small" id="clock">--:--:--</span></h2>
-      <div class="sched">
-        <div class="sched-row">
-          <span class="sched-k">Current</span>
-          <span class="sched-v" id="schedule-program">Loading…</span>
+      <h2 class="card-h">Schedule</h2>
+      <div class="sched-wrap">
+        <div class="sched-side">
+          <div class="sched">
+            <div class="sched-row">
+              <span class="sched-k">Current</span>
+              <span class="sched-v" id="schedule-program">Loading…</span>
+            </div>
+            <div class="sched-row">
+              <span class="sched-k">Time</span>
+              <span class="sched-v mono" id="schedule-time">--</span>
+            </div>
+            <div class="sched-row">
+              <span class="sched-k">Next</span>
+              <span class="sched-v" id="schedule-next">--</span>
+            </div>
+          </div>
+          <span class="tag tag-wide" id="schedule-badge">OFF AIR</span>
         </div>
-        <div class="sched-row">
-          <span class="sched-k">Time</span>
-          <span class="sched-v mono" id="schedule-time">--</span>
-        </div>
-        <div class="sched-row">
-          <span class="sched-k">Next</span>
-          <span class="sched-v" id="schedule-next">--</span>
+        <div class="clock-box">
+          <div class="clock-big" id="clock">--:--:--</div>
+          <div class="clock-zone">WIB &middot; UTC+7</div>
+          <div class="clock-sync" id="clock-sync">Sync: --</div>
         </div>
       </div>
-      <span class="tag tag-wide" id="schedule-badge">OFF AIR</span>
       <p class="hint hint-tight">Times use Asia/Jakarta (WIB, UTC+7).</p>
     </section>
 

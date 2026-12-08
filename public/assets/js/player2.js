@@ -358,6 +358,7 @@
     renderSchedule(data);
     lastScheduleAt = nowMs();
     setText("dev-sync", "Synced " + wibClock());
+    setText("clock-sync", "Sync " + wibClock());
 
     var active = data && data.active ? sessionIdentity(data.active) : null;
     if (active && autoStopped) {
@@ -609,7 +610,6 @@
 
       if (!item) {
         lastClaimReason = reason;
-        show("btn-play-anyway", reason === "no_session");
         if (reason === "no_session") {
           notify("warn", "No programme is running right now. Press “Play anyway” to override the schedule.");
         } else if (reason === "empty_queue") {
@@ -625,7 +625,6 @@
         return;
       }
 
-      show("btn-play-anyway", false);
       lastClaimReason = "";
       playSong(item);
     });
@@ -720,7 +719,7 @@
   }
 
   function sendHeartbeat(initial) {
-    if (stoppedByUser) return;
+    if (state === "DISCONNECTED") return;
     // Never stack heartbeats: on a slow link a queued request would look like a
     // dead connection and trigger a reconnect loop.
     if (heartbeatInFlight) return;
@@ -742,7 +741,7 @@
 
     apiPlayer("heartbeat", payload, function (res) {
       heartbeatInFlight = false;
-      if (stoppedByUser) return;
+      if (state === "DISCONNECTED") return;
 
       if (res.network) {
         heartbeatFailures++;
@@ -1082,15 +1081,15 @@
     }
 
     var playBtn = el("btn-play");
-    if (playBtn) playBtn.onclick = function () { claim(false); };
-
-    var anywayBtn = el("btn-play-anyway");
-    if (anywayBtn) {
-      anywayBtn.onclick = function () {
-        show("btn-play-anyway", false);
+    if (playBtn) {
+      playBtn.onclick = function () {
+        // Same behaviour as the classic player: PLAY starts a song immediately,
+        // without waiting for the programme guide.
+        stoppedByUser = false;
         claim(true);
       };
     }
+
 
     var pauseBtn = el("btn-pause");
     if (pauseBtn) {

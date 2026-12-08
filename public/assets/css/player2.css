@@ -337,6 +337,68 @@ h1, h2, h3 { margin: 0; font-weight: 700; }
 
 .sched { margin-bottom: 4px; }
 
+.sched-wrap { display: block; }
+
+.sched-side { display: block; }
+
+.clock-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #1d2b42;
+  border-radius: 8px;
+  background: #0a1424;
+  text-align: center;
+}
+
+.clock-big {
+  font-family: "Courier New", Courier, monospace;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 1px;
+  color: #22d3ee;
+}
+
+.clock-zone {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: #7b90ab;
+  margin-top: 2px;
+}
+
+.clock-sync {
+  font-size: 11px;
+  color: #5f7391;
+  margin-top: 6px;
+}
+
+@media (min-width: 420px) {
+  .sched-wrap {
+    display: -webkit-box;
+    display: -ms-flexbox;
+    display: flex;
+    -webkit-box-align: start;
+    -ms-flex-align: start;
+    align-items: flex-start;
+    -webkit-box-pack: justify;
+    -ms-flex-pack: justify;
+    justify-content: space-between;
+  }
+  .sched-side {
+    -webkit-box-flex: 1;
+    -ms-flex: 1;
+    flex: 1;
+    padding-right: 12px;
+  }
+  .clock-box {
+    width: 152px;
+    margin-top: 0;
+    -ms-flex: 0 0 152px;
+    flex: 0 0 152px;
+  }
+  .clock-big { font-size: 30px; }
+}
+
 .sched-row { padding: 7px 0; border-bottom: 1px solid #17233a; }
 .sched-row:last-child { border-bottom: 0; }
 
