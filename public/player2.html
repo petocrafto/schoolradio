@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player 2 · School Radio</title>
+<meta name="description" content="School Radio Player 2 — lightweight player for older browsers.">
+<link rel="stylesheet" href="/assets/css/player2.css">
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
+      </span>
+      <span class="brand-text">
+        <strong>School Radio</strong>
+        <em>PLAYER 2</em>
+      </span>
+    </div>
+    <div class="pills">
+      <span class="pill" id="conn-pill"><i class="dot"></i><span id="conn-text">DISCONNECTED</span></span>
+      <span class="pill pill-dev" id="device-pill"><i class="dot"></i><span id="device-text">No device</span></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+
+  <section class="card" id="auth-card">
+    <h2 class="card-h">Token authentication</h2>
+    <p class="hint">Enter the player token configured by the studio. It is stored only in this browser.</p>
+    <label class="lbl" for="token-input">Player token</label>
+    <input id="token-input" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="Player token">
+    <div class="row">
+      <button class="btn btn-primary" id="btn-connect" type="button">Connect</button>
+      <button class="btn" id="btn-disconnect" type="button" disabled>Disconnect</button>
+      <button class="btn btn-quiet" id="btn-forget" type="button">Forget token</button>
+    </div>
+    <p class="status-line" id="token-status">Not connected.</p>
+  </section>
+
+  <div class="grid">
+
+    <section class="card">
+      <h2 class="card-h">Now playing</h2>
+      <div class="screen" id="screen">
+        <div class="screen-empty" id="screen-empty">Video area</div>
+        <div id="yt-host"></div>
+      </div>
+      <div class="now">
+        <div class="now-title" id="now-title">Nothing loaded</div>
+        <div class="now-meta" id="now-meta">Press Play to load a song from the queue.</div>
+        <div class="now-foot">
+          <span class="tag" id="now-state">IDLE</span>
+          <span class="mono" id="now-time">--:-- / --:--</span>
+        </div>
+        <div class="bar-track"><span id="now-progress"></span></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-h">Player control</h2>
+      <div class="controls">
+        <button class="btn btn-primary btn-lg" id="btn-play" type="button" disabled>PLAY</button>
+        <button class="btn btn-lg" id="btn-pause" type="button" disabled>PAUSE</button>
+        <button class="btn btn-lg" id="btn-resume" type="button" disabled>RESUME</button>
+        <button class="btn btn-danger btn-lg" id="btn-stop" type="button" disabled>STOP</button>
+      </div>
+      <p class="override"><button class="btn btn-ghost btn-sm override-btn" id="btn-play-anyway" type="button" hidden>Play anyway (outside programme hours)</button></p>
+
+      <div class="field">
+        <label class="lbl" for="volume">Volume <span class="mono" id="volume-value">70%</span></label>
+        <input id="volume" class="range" type="range" min="0" max="100" value="70">
+      </div>
+
+      <div class="field">
+        <label class="lbl" for="quality">Video quality</label>
+        <select id="quality" class="input select">
+          <option value="default">Auto</option>
+          <option value="hd720">720p</option>
+          <option value="large">480p</option>
+          <option value="medium">360p</option>
+          <option value="small">240p</option>
+        </select>
+        <p class="hint hint-tight" id="quality-note">Auto follows the connection speed.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-h">Schedule <span class="mono small" id="clock">--:--:--</span></h2>
+      <div class="sched">
+        <div class="sched-row">
+          <span class="sched-k">Current</span>
+          <span class="sched-v" id="schedule-program">Loading…</span>
+        </div>
+        <div class="sched-row">
+          <span class="sched-k">Time</span>
+          <span class="sched-v mono" id="schedule-time">--</span>
+        </div>
+        <div class="sched-row">
+          <span class="sched-k">Next</span>
+          <span class="sched-v" id="schedule-next">--</span>
+        </div>
+      </div>
+      <span class="tag tag-wide" id="schedule-badge">OFF AIR</span>
+      <p class="hint hint-tight">Times use Asia/Jakarta (WIB, UTC+7).</p>
+    </section>
+
+    <section class="card">
+      <h2 class="card-h">Device status</h2>
+      <dl class="stats">
+        <dt>Connection</dt><dd id="dev-conn">Disconnected</dd>
+        <dt>Authentication</dt><dd id="dev-auth">No token</dd>
+        <dt>Heartbeat</dt><dd id="dev-heartbeat">Stopped</dd>
+        <dt>Schedule sync</dt><dd id="dev-sync">Not synced</dd>
+        <dt>Device ID</dt><dd class="mono small" id="dev-id">—</dd>
+      </dl>
+    </section>
+
+  </div>
+
+  <section class="card">
+    <h2 class="card-h">Notifications <button class="btn btn-quiet btn-sm" id="btn-clear-log" type="button">Clear</button></h2>
+    <ul class="log" id="log"><li class="log-item log-muted">No messages yet.</li></ul>
+  </section>
+
+  <p class="foot">
+    School Radio · Player 2 · <a href="/player">Classic player</a> · <a href="/queue">Queue</a> · <a href="/admin">Admin</a>
+  </p>
+
+</main>
+
+<script src="/assets/js/player2.js"></script>
+</body>
+</html>

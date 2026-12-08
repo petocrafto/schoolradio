@@ -16,6 +16,9 @@ public/                     Everything the browser loads
   queue.html                Public queue and recent history
   request.html              YouTube search and song requests
   player.html               Dedicated player for the radio computer
+  player2.html              Legacy-friendly player (ES5, no build step)
+  assets/css/player2.css    Player 2 stylesheet (no CSS variables or grid)
+  assets/js/player2.js      Player 2 runtime (ES5, XMLHttpRequest only)
   admin/                    Control room pages (login, dashboard, requests,
                             queue, schedule, history, statistics, settings)
   assets/css/app.css        Design system
@@ -139,14 +142,49 @@ Schedule writes validate server-side: valid clock times, different start and end
 
 ## Player computer
 
-Open `/player`, enter `PLAYER_DEVICE_TOKEN`, and keep the tab open in kiosk mode. The page shows a Jakarta clock ticking every second, the active and next programme, and the current track. It polls the studio every 3 seconds for commands and schedule changes, and uses Supabase Realtime on the public queue for the other pages.
+Two player pages share the same backend:
 
-YouTube's IFrame API may require a user gesture before audio starts; press **Start playback** after loading or refreshing. Autoplay rules, embedding restrictions, and ads remain in effect.
+| Page | Built with | Use it when |
+| --- | --- | --- |
+| `/player` | ES modules, `fetch`, `Intl`, CSS variables/grid | Modern browser |
+| `/player2` | ES5, `XMLHttpRequest`, no modules, plain CSS | Older browsers (Windows 7, Supermium, legacy Firefox) |
+
+Open either page, enter `PLAYER_DEVICE_TOKEN`, and keep the tab open in kiosk
+mode. Both poll the studio every 3 seconds for commands and schedule changes.
+
+### Player 2 compatibility baseline
+
+`/player2` deliberately avoids anything that older Chromium/Firefox builds on
+Windows 7 lack:
+
+- No ES modules, arrow functions, `let`/`const`, template literals, classes,
+  spread, `async`/`await`, optional chaining, or nullish coalescing.
+- No `fetch`, `Promise`, `Intl`, `Map`/`Set`, `Object.assign`, `Array.from`, or
+  `String.prototype.includes`.
+- No CSS custom properties, grid, `backdrop-filter`, or animations; layout uses
+  flexbox with a float-based fallback.
+- WIB time is computed as a fixed UTC+7 offset instead of `Intl.DateTimeFormat`.
+- Every `localStorage` access is wrapped, so private mode or a disabled store
+  still works (the token then lives only for the session).
+
+Requires: XMLHttpRequest, `JSON`, `addEventListener`, flexbox, and a browser that
+can load the YouTube IFrame API over TLS. Everything older than that is out of
+scope. Windows 7 itself is unsupported by browser vendors, so the baseline is
+"the last Chromium/Firefox build that still runs on it", not a guarantee.
+
+YouTube's IFrame API may require a user gesture before audio starts; press
+**PLAY** after loading or refreshing. Autoplay rules, embedding restrictions, and
+ads remain in effect.
 
 ## Known limits
 
-- YouTube IFrame API playback requires a modern browser. Windows 7 is unsupported by current browser vendors; the pages avoid modern-only APIs beyond `fetch`, `Intl`, and ES modules, but the browser itself must still support TLS and YouTube.
+- YouTube IFrame API playback requires a browser that supports it. Windows 7 is
+  unsupported by current browser vendors; `/player2` avoids modern-only syntax
+  but the browser must still support TLS and the YouTube embed.
 - The player token is a shared bearer secret. Serve the site over TLS and rotate the token if it leaks.
+- Studio commands (`pause`, `stop`, `next`, …) are global: whichever player
+  device heartbeats first consumes the command. Run one player per station.
 - Request throttling hashes the client IP in Postgres. Ensure your reverse proxy sets `X-Forwarded-For` truthfully.
-- A track already playing is not force-stopped at the end of a scheduled session; start behaviours are stored and displayed but not executed by the player.
+- Start behaviours are stored and displayed but not executed by the player;
+  a track is stopped when its programme session ends.
 - Playback requires the player to be online; queued emergency commands are delivered on its next heartbeat.
