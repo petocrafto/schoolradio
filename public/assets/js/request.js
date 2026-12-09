@@ -21,6 +21,7 @@ const liveText = document.querySelector("#live-text");
 
 let selected = null;
 let busy = false;
+let requestsClosed = false;
 
 nameInput.value = localStorage.getItem("school-radio-name") || "";
 nameInput.addEventListener("input", () => {
@@ -31,18 +32,40 @@ nameInput.addEventListener("input", () => {
 function setBusy(value) {
   busy = value;
   searchBtn.disabled = value;
-  submitBtn.disabled = value;
+  submitBtn.disabled = value || requestsClosed;
   searchBtn.textContent = value ? "Working…" : "Search";
   submitBtn.textContent = value ? "Sending…" : "Submit request";
 }
 
 function updateHint() {
+  if (requestsClosed) {
+    submitHint.textContent = "The studio has closed song requests.";
+    submitBtn.disabled = true;
+    return;
+  }
   if (!selected) {
     submitHint.textContent = "";
     return;
   }
   submitHint.textContent = nameInput.value.trim() ? "One request per song. Rate limits apply." : "Enter your name before submitting.";
   submitBtn.disabled = busy || !nameInput.value.trim();
+}
+
+/** The studio can close requests from Settings; show that before a visitor
+    spends time picking a song. */
+async function loadRequestWindow() {
+  try {
+    const response = await fetch("/api/config", { headers: { accept: "application/json" } });
+    if (!response.ok) return;
+    const config = await response.json();
+    if (config.requestsEnabled === false) {
+      requestsClosed = true;
+      setStatus(status, "Song requests are closed right now. You can still browse the queue.", "error");
+      updateHint();
+    }
+  } catch {
+    /* the submit itself reports a closed window if the check fails here */
+  }
 }
 
 function renderResults(videos) {
@@ -161,3 +184,4 @@ async function loadLive() {
 }
 
 loadLive();
+loadRequestWindow();

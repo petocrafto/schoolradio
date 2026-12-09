@@ -43,6 +43,7 @@ let pendingVideoId = null;
 let loadWatchdog = null;
 let unlocked = false;
 let volume = Number(localStorage.getItem("school-radio-volume") || 70);
+let lastStudioVolume = null;
 let quality = localStorage.getItem("school-radio-quality") || "default";
 let currentSong = null;
 let heartbeatTimer = null;
@@ -372,6 +373,7 @@ async function nextSong(force = false) {
 function claimMessage(reason) {
   if (reason === "emergency") return "Emergency stop is active — an admin must resume playback";
   if (reason === "empty_queue") return "Standby — no approved requests in the queue";
+  if (reason === "duplicates") return "Standby — every approved song already played in the last 24 hours";
   if (reason === "busy") return "Another player is on air";
   if (reason === "no_session") return "No active programme — press Start playback to play anyway";
   return "Standby — waiting for requests";
@@ -412,6 +414,11 @@ async function heartbeat() {
       note: currentSong ? "" : lastClaimReason,
     });
     setDeviceState("Connected · " + clockFormat(new Date()), true);
+    const studioValue = data && typeof data.volume === "number" ? Math.round(data.volume) : null;
+    if (studioValue !== null && studioValue !== lastStudioVolume) {
+      lastStudioVolume = studioValue;
+      if (studioValue !== volume) applyVolume(studioValue);
+    }
     const commands = data.commands || [];
     for (const command of commands) {
       if (command.command === "emergency_stop") {
@@ -562,17 +569,17 @@ async function handleSessionBoundary() {
     data = null;
   }
   if (data) applySchedule(data);
-  else armSessionTimer(scheduleState && scheduleState.active);
+  else armSessionTimer(scheduleState && scheduleState.active, scheduleState && scheduleState.next);
 }
 
-/** Arms a timer for the exact end of the active session, with a safety poll. */
-function armSessionTimer(active) {
+/** Arms a timer for the exact end of the active session (or the start of the
+    next one while off air), with a safety poll. */
+function armSessionTimer(active, next) {
   clearTimeout(sessionEndTimer);
   sessionEndTimer = null;
-  if (!active || !active.end) return;
-  const delay = new Date(active.end).getTime() - Date.now();
-  if (!Number.isFinite(delay)) return;
-  const wait = Math.max(500, Math.min(delay + 1500, 2_000_000_000));
+  const target = active && active.end ? new Date(active.end).getTime() : next && next.start ? new Date(next.start).getTime() : NaN;
+  if (!Number.isFinite(target)) return;
+  const wait = Math.max(500, Math.min(target + 1500 - Date.now(), 2_000_000_000));
   sessionEndTimer = setTimeout(() => {
     void handleSessionBoundary();
   }, wait);
@@ -587,7 +594,7 @@ function renderSchedule(data) {
     return;
   }
   scheduleState = data;
-  armSessionTimer(data.active);
+  armSessionTimer(data.active, data.next);
   if (data.active) {
     scheduleBadge.textContent = "LIVE";
     scheduleBadge.className = "badge accent";

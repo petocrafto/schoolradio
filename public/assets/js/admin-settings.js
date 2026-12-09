@@ -4,6 +4,7 @@ import { initAdminShell } from "./admin-shell.js";
 const form = document.querySelector("#settings-form");
 const radioName = document.querySelector("#radio-name");
 const moderation = document.querySelector("#moderation");
+const requestsEnabled = document.querySelector("#requests-enabled");
 const limit = document.querySelector("#limit");
 const saveBtn = document.querySelector("#save-btn");
 const message = document.querySelector("#settings-message");
@@ -19,6 +20,7 @@ if (session) {
     const data = await session.request("/api/admin/settings");
     radioName.value = data.radioName;
     moderation.value = data.moderationMode;
+    requestsEnabled.value = data.requestsEnabled ? "on" : "off";
     limit.value = String(data.requestLimit);
     saveBtn.disabled = false;
     saveBtn.textContent = "Save settings";
@@ -47,6 +49,7 @@ if (session) {
         body: {
           radioName: radioName.value.trim(),
           moderationMode: moderation.value,
+          requestsEnabled: requestsEnabled.value === "on",
           requestLimit,
           timezone: "Asia/Jakarta",
         },

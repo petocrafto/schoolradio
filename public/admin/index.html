@@ -32,6 +32,14 @@
               <button class="btn btn-danger" data-command="emergency_stop" id="emergency-btn" type="button">Emergency stop</button>
             </div>
             <p class="help" style="margin-top:12px">Commands are queued for the player and delivered on its next heartbeat (about every 3 seconds).</p>
+            <div style="margin-top:16px">
+              <div class="row-between" style="align-items:center;gap:12px">
+                <label class="tiny muted" for="studio-volume">Studio volume</label>
+                <span class="mono tiny" id="studio-volume-value">—</span>
+              </div>
+              <input id="studio-volume" type="range" min="0" max="100" step="1" value="70" aria-label="Studio volume" style="width:100%;margin-top:6px">
+              <p class="help" style="margin:6px 0 0">Applies to the main player and PLAYER 2 on their next heartbeat.</p>
+            </div>
             <div id="command-status" class="muted tiny" style="margin-top:10px" role="status" aria-live="polite"></div>
             <div class="tiny muted" style="margin:14px 0 6px">Recent commands</div>
             <div id="command-log" class="stack" style="gap:8px"><div class="skeleton" style="height:34px"></div></div>

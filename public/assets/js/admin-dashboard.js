@@ -12,6 +12,8 @@ const commandActions = document.querySelector("#command-actions");
 const emergencyBtn = document.querySelector("#emergency-btn");
 const commandStatus = document.querySelector("#command-status");
 const commandLog = document.querySelector("#command-log");
+const volumeSlider = document.querySelector("#studio-volume");
+const volumeValue = document.querySelector("#studio-volume-value");
 
 let session = null;
 let emergency = false;
@@ -130,6 +132,7 @@ async function moderate(id, status) {
 const CLAIM_REASONS = {
   no_session: "Player is idle: no programme is running right now. Use Test playback or Play to start anyway.",
   empty_queue: "Player is idle: the approved queue is empty.",
+  duplicates: "Player is idle: every approved song already played in the last 24 hours.",
   emergency: "Player is idle: emergency stop is active.",
   busy: "Another player device is currently on air.",
   stopped: "Player was stopped from the studio. Press Play to resume.",
@@ -477,6 +480,53 @@ if (session) {
     }
   });
 
-  await load();
-  setInterval(load, 5_000);
+/* ------------------------------------------------------- studio volume */
+
+let volumeTimer = null;
+let pendingVolume = null;
+
+function paintVolume(percent) {
+  const value = Math.max(0, Math.min(100, Math.round(percent)));
+  if (volumeSlider) volumeSlider.value = String(value);
+  if (volumeValue) volumeValue.textContent = `${value}%`;
+}
+
+async function sendVolume(percent, announce) {
+  try {
+    await session.request("/api/admin/commands", { method: "POST", body: { command: "volume", payload: { volume: percent } } });
+    if (announce) toast(`Studio volume set to ${percent}%.`);
+  } catch (error) {
+    if (announce) toast(error.message, "err");
+  }
+}
+
+/** Drags are debounced so the slider does not queue one command per pixel. */
+function queueVolume(percent, announce) {
+  pendingVolume = { percent, announce };
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => {
+    const job = pendingVolume;
+    pendingVolume = null;
+    if (job) void sendVolume(job.percent, job.announce);
+  }, announce ? 0 : 250);
+}
+
+try {
+  const settings = await session.request("/api/admin/settings");
+  paintVolume(settings.playerVolume);
+} catch {
+  /* the overview poll reports connection problems */
+}
+
+volumeSlider.addEventListener("input", () => {
+  const percent = Number(volumeSlider.value);
+  if (volumeValue) volumeValue.textContent = `${percent}%`;
+  queueVolume(percent, false);
+});
+volumeSlider.addEventListener("change", () => {
+  queueVolume(Number(volumeSlider.value), true);
+});
+
+await load();
+setInterval(load, 5_000);
 }

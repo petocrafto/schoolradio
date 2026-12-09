@@ -66,6 +66,10 @@
   var sessionBound = false;
   var sessionKey = null;
   var autoStopped = false;
+  var sessionActive = false;
+  var lastClaimAt = 0;
+  var emergencyHeld = false;
+  var lastStudioVolume = null;
 
   /* ---------------------------------------------------------------- helpers */
 
@@ -344,7 +348,7 @@
       setText("schedule-next", "Nothing scheduled in the next week.");
     }
 
-    armSessionTimer(data.active);
+    armSessionTimer(data.active, data.next);
   }
 
   function setTag(id, label, kind) {
@@ -361,15 +365,20 @@
     setText("clock-sync", "Sync " + wibClock());
 
     var active = data && data.active ? sessionIdentity(data.active) : null;
+    sessionActive = Boolean(active);
     if (active && autoStopped) {
       autoStopped = false;
       stoppedByUser = false;
     }
-    if (!sessionBound) return;
+    if (!sessionBound) {
+      maybeAutoPlay();
+      return;
+    }
     if (active && active === sessionKey) return;
     sessionBound = false;
     sessionKey = null;
     if (currentSong) stopPlayback("session_ended");
+    maybeAutoPlay();
   }
 
   function loadSchedule() {
@@ -382,22 +391,25 @@
     });
   }
 
-  function armSessionTimer(active) {
+  function armSessionTimer(active, next) {
     if (sessionTimer) {
       clearTimeout(sessionTimer);
       sessionTimer = null;
     }
-    if (!active || !active.end) return;
-    var end = Date.parse(active.end);
-    if (isNaN(end)) return;
-    var delay = end - nowMs() + 1500;
+    // Wake at the end of the running session, or at the start of the next one
+    // while off air, so autoplay begins when the programme does.
+    var target = null;
+    if (active && active.end) target = Date.parse(active.end) + 1500;
+    else if (next && next.start) target = Date.parse(next.start) + 1500;
+    if (target === null || isNaN(target)) return;
+    var delay = target - nowMs();
     if (delay < 500) delay = 500;
     if (delay > 2000000000) delay = 2000000000;
     sessionTimer = setTimeout(function () {
       sessionTimer = null;
       request("GET", "/api/player/schedule", null, null, function (res) {
         if (!res.network && res.status === 200) applySchedule(res.data);
-        else armSessionTimer(active);
+        else armSessionTimer(active, next);
       });
     }, delay);
   }
@@ -585,6 +597,7 @@
       return;
     }
     busy = true;
+    lastClaimAt = nowMs();
     setButtons();
 
     apiPlayer("claim", { deviceId: deviceId, force: force === true }, function (res) {
@@ -609,17 +622,22 @@
       var reason = res.data.reason || "";
 
       if (!item) {
+        var previousReason = lastClaimReason;
         lastClaimReason = reason;
-        if (reason === "no_session") {
-          notify("warn", "No programme is running right now. Press “Play anyway” to override the schedule.");
-        } else if (reason === "empty_queue") {
-          notify("warn", "The approved queue is empty.");
-        } else if (reason === "emergency") {
-          notify("err", "Emergency stop is active. An admin must resume playback.");
-        } else if (reason === "busy") {
-          notify("warn", "Another player device is on air.");
-        } else {
-          notify("warn", "Nothing to play right now.");
+        if (reason !== previousReason) {
+          if (reason === "no_session") {
+            notify("warn", "No programme is running right now. Press PLAY to override the schedule.");
+          } else if (reason === "empty_queue") {
+            notify("warn", "The approved queue is empty.");
+          } else if (reason === "duplicates") {
+            notify("warn", "Every approved song already played in the last 24 hours.");
+          } else if (reason === "emergency") {
+            notify("err", "Emergency stop is active. An admin must resume playback.");
+          } else if (reason === "busy") {
+            notify("warn", "Another player device is on air.");
+          } else {
+            notify("warn", "Nothing to play right now.");
+          }
         }
         setNowState("IDLE", "");
         return;
@@ -628,6 +646,17 @@
       lastClaimReason = "";
       playSong(item);
     });
+  }
+
+  /** Picks up the queue on its own while a programme session is running.
+      The classic player has done this since the start; PLAYER 2 only ever
+      claimed after a song ended, so a schedule turning on left it idle. */
+  function maybeAutoPlay() {
+    if (state !== "CONNECTED") return;
+    if (busy || currentSong || stoppedByUser || emergencyHeld) return;
+    if (!sessionActive) return;
+    if (nowMs() - lastClaimAt < 10000) return;
+    claim(false);
   }
 
   function stopPlayback(reason) {
@@ -767,6 +796,15 @@
       setText("dev-auth", "Token accepted");
       if (initial) onConnected();
       handleCommands(res.data && res.data.commands ? res.data.commands : []);
+      var studioValue = res.data ? res.data.volume : null;
+      if (typeof studioValue === "number" && isFinite(studioValue)) {
+        var rounded = Math.round(studioValue);
+        if (lastStudioVolume === null || rounded !== lastStudioVolume) {
+          lastStudioVolume = rounded;
+          if (rounded !== volume) setVolume(rounded, true);
+        }
+      }
+      maybeAutoPlay();
     });
   }
 
@@ -777,10 +815,12 @@
       var payload = command.payload || {};
 
       if (name === "emergency_stop") {
+        emergencyHeld = true;
         stopPlayback("emergency_stop");
         setNowState("EMERGENCY STOP", "bad");
         notify("err", "Studio sent EMERGENCY STOP.");
       } else if (name === "emergency_resume") {
+        emergencyHeld = false;
         notify("ok", "Studio resumed playback.");
         stoppedByUser = false;
         claim(true);
@@ -875,6 +915,11 @@
         return;
       }
       settings = (res.data && res.data.settings) || {};
+      var configured = Number(settings.player_volume);
+      if (isFinite(configured) && configured >= 0 && configured <= 100) {
+        lastStudioVolume = Math.round(configured);
+        if (lastStudioVolume !== volume) setVolume(lastStudioVolume, true);
+      }
       setState("AUTHENTICATING", "Validating the token…");
       sendHeartbeat(true);
     });
@@ -1198,12 +1243,14 @@
     renderNow();
     setState("DISCONNECTED");
 
-    if (token) {
-      logLine("warn", "Stored token found. Press Connect to start.");
-      notice("warn", "A token is saved in this browser. Press Connect to go on air.");
-    }
-
     loadSchedule();
+
+    // A saved token is enough to go on air: the radio computer must recover by
+    // itself after a reload, so no click is needed here.
+    if (token) {
+      logLine("ok", "Stored token found. Connecting automatically.");
+      connect();
+    }
   }
 
   if (document.readyState === "loading") {
