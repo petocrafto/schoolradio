@@ -122,10 +122,10 @@ static site and the API.
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/config` | public | Supabase URL + anon key |
+| GET | `/api/config` | public | Supabase URL + anon key + whether requests are open |
 | GET | `/api/public/queue` | public | Current track, approved queue, recent history |
 | GET | `/api/search?q=` | public | YouTube search (8 results, 30s in-memory cache) |
-| POST | `/api/requests` | public, rate limited | Submit a song request |
+| POST | `/api/requests` | public, rate limited | Submit a song request (403 while requests are closed) |
 | GET | `/api/player/schedule` | public | Active and next programme |
 | GET | `/api/player` | public | Device state and radio settings |
 | POST | `/api/player` | player token | `heartbeat`, `claim`, `finish` |
@@ -135,8 +135,8 @@ static site and the API.
 | GET | `/api/admin/history` | admin | Last 200 playback records |
 | GET | `/api/admin/statistics` | admin | Seven-day playback series and totals |
 | GET/POST/PATCH/DELETE | `/api/admin/schedules` | admin | Weekly sessions and date overrides |
-| GET/PUT | `/api/admin/settings` | admin | Radio name, moderation mode, hourly limit |
-| POST | `/api/admin/commands` | admin | Queue player commands |
+| GET/PUT | `/api/admin/settings` | admin | Radio name, request switch, moderation mode, hourly limit |
+| POST | `/api/admin/commands` | admin | Queue player commands (a `volume` command also stores the studio level) |
 
 Schedule writes validate server-side: valid clock times, different start and end, weekday or calendar date, programme name length, and no overlap with another enabled session. Overnight sessions (end before start) are compared across the day boundary, including the next weekday; date overrides are compared against the previous, same, and next date so an overnight override cannot collide silently. Closed-day overrides block any other override on that date.
 
@@ -151,6 +151,17 @@ Two player pages share the same backend:
 
 Open either page, enter `PLAYER_DEVICE_TOKEN`, and keep the tab open in kiosk
 mode. Both poll the studio every 3 seconds for commands and schedule changes.
+`/player2` remembers the token and reconnects by itself after a reload.
+
+The dashboard has a **Studio volume** slider. It sends a `volume` command and
+stores the level in `system_settings.player_volume`; every player adopts it on its
+next heartbeat, so one slider drives both player pages and survives a restart.
+
+Both players claim the next approved request on their own while a programme
+session is running, including the moment a session starts (the schedule timer
+wakes at the next start time). `/player` still needs its one-time
+**Start playback** click to satisfy the browser autoplay policy; `/player2`
+behaves the same way after the first PLAY.
 
 ### Player 2 compatibility baseline
 
@@ -182,8 +193,12 @@ ads remain in effect.
   unsupported by current browser vendors; `/player2` avoids modern-only syntax
   but the browser must still support TLS and the YouTube embed.
 - The player token is a shared bearer secret. Serve the site over TLS and rotate the token if it leaks.
-- Studio commands (`pause`, `stop`, `next`, …) are global: whichever player
-  device heartbeats first consumes the command. Run one player per station.
+- Studio commands are global except `play` with a video, which is addressed to
+  the device with the newest heartbeat. Transport commands (`pause`, `next`, …)
+  are still consumed by whichever player beats first, so run one player per station.
+- A player that dies while holding a request is released after 60 seconds: the
+  next claim marks that request `skipped` (`player_timeout`) and closes requests
+  left in `playing` with no device pointing at them.
 - Request throttling hashes the client IP in Postgres. Ensure your reverse proxy sets `X-Forwarded-For` truthfully.
 - Start behaviours are stored and displayed but not executed by the player;
   a track is stopped when its programme session ends.
