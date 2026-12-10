@@ -131,6 +131,7 @@ static site and the API.
 | GET | `/api/admin/me` | admin | Verify the session is an administrator |
 | GET | `/api/admin/overview` | admin | Dashboard totals and today's sessions |
 | GET/PATCH/DELETE | `/api/admin/requests` | admin | List, moderate, reorder, delete requests |
+| POST | `/api/admin/requests/bulk` | admin | Approve, reject or delete many requests at once |
 | POST | `/api/admin/queue` | admin | Move one approved song to an absolute position |
 | GET | `/api/admin/history` | admin | Last 200 playback records |
 | GET | `/api/admin/statistics` | admin | Seven-day playback series and totals |
