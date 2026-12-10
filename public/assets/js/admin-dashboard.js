@@ -14,6 +14,16 @@ const commandStatus = document.querySelector("#command-status");
 const commandLog = document.querySelector("#command-log");
 const volumeSlider = document.querySelector("#studio-volume");
 const volumeValue = document.querySelector("#studio-volume-value");
+const dashQueue = document.querySelector("#dash-queue");
+const dashQueueCount = document.querySelector("#dash-queue-count");
+const dashQueuePager = document.querySelector("#dash-queue-pager");
+const dashQueueInfo = document.querySelector("#dash-queue-info");
+const dashQueuePrev = document.querySelector("#dash-queue-prev");
+const dashQueueNext = document.querySelector("#dash-queue-next");
+
+const DASH_PAGE_SIZE = 8;
+let dashQueueItems = [];
+let dashPage = 1;
 
 let session = null;
 let emergency = false;
@@ -314,6 +324,34 @@ function watchCommand(id, label) {
   }, 2000);
 }
 
+function renderDashQueue() {
+  const total = dashQueueItems.length;
+  const pages = Math.max(1, Math.ceil(total / DASH_PAGE_SIZE));
+  if (dashPage > pages) dashPage = pages;
+  if (dashPage < 1) dashPage = 1;
+  const start = (dashPage - 1) * DASH_PAGE_SIZE;
+  const slice = dashQueueItems.slice(start, start + DASH_PAGE_SIZE);
+
+  dashQueueCount.textContent = `${total} in queue`;
+  dashQueue.innerHTML = slice.length
+    ? slice
+        .map(
+          (item, index) => `
+        <div class="list-item" style="padding:9px 11px">
+          <span class="index">${start + index + 1}</span>
+          <span class="grow"><strong style="font-size:13.5px">${escapeHtml(item.title)}</strong>
+          <span class="muted tiny">${escapeHtml(item.channel_name)} · ${escapeHtml(item.requester_name)}</span></span>
+        </div>`,
+        )
+        .join("")
+    : emptyState("No approved songs are waiting. Approve requests to fill the queue.");
+
+  dashQueuePager.hidden = total <= DASH_PAGE_SIZE;
+  dashQueueInfo.textContent = `Page ${dashPage}/${pages} · ${total} song${total === 1 ? "" : "s"}`;
+  dashQueuePrev.disabled = dashPage <= 1;
+  dashQueueNext.disabled = dashPage >= pages;
+}
+
 async function load() {
   try {
     const data = await session.request("/api/admin/overview");
@@ -321,11 +359,25 @@ async function load() {
     renderOnAir(data);
     renderToday(data.todaySchedule);
     renderPending(data.pending);
+    dashQueueItems = data.queue || [];
+    renderDashQueue();
     void refreshCommandLog();
   } catch (error) {
     if (error.status !== 401) toast(error.message, "err");
   }
 }
+
+dashQueuePrev.addEventListener("click", () => {
+  if (dashPage <= 1) return;
+  dashPage -= 1;
+  renderDashQueue();
+});
+dashQueueNext.addEventListener("click", () => {
+  const pages = Math.max(1, Math.ceil(dashQueueItems.length / DASH_PAGE_SIZE));
+  if (dashPage >= pages) return;
+  dashPage += 1;
+  renderDashQueue();
+});
 
 commandActions.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-command]");

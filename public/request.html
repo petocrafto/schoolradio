@@ -32,6 +32,8 @@
       <p class="muted" style="margin:10px 0 0">Search YouTube, choose one song, and send it to the studio. Requests may be moderated before they are played.</p>
     </div>
 
+    <div id="request-banner" class="card notice-closed" role="status" aria-live="polite" hidden></div>
+
     <div class="grid grid-2" style="align-items:start" id="request-grid">
       <section class="card">
         <h2 style="font-size:19px">1. Your name</h2>
@@ -40,6 +42,7 @@
           <input id="name" maxlength="60" placeholder="e.g. Aisyah" autocomplete="name">
         </label>
         <p class="help" style="margin-top:-6px">Shown to the studio and on the public queue.</p>
+        <p class="help" id="limit-note" role="status" aria-live="polite" hidden></p>
 
         <h2 style="font-size:19px;margin-top:24px">2. Find a song</h2>
         <form id="search-form" class="row" style="gap:10px">

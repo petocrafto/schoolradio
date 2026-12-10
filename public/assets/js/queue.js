@@ -11,10 +11,52 @@ const historyCount = document.querySelector("#history-count");
 const updated = document.querySelector("#updated");
 const livePill = document.querySelector("#live-pill");
 const liveText = document.querySelector("#live-text");
+const pager = document.querySelector("#queue-pager");
+const pageInfo = document.querySelector("#queue-page-info");
+const prevBtn = document.querySelector("#queue-prev");
+const nextBtn = document.querySelector("#queue-next");
+
+const PAGE_SIZE = 10;
 
 let now = null;
 let fetchedAt = 0;
 let lastError = false;
+let queueItems = [];
+let page = 1;
+
+function pageCount() {
+  return Math.max(1, Math.ceil(queueItems.length / PAGE_SIZE));
+}
+
+function renderUpcoming() {
+  const total = queueItems.length;
+  const pages = pageCount();
+  if (page > pages) page = pages;
+  if (page < 1) page = 1;
+  const start = (page - 1) * PAGE_SIZE;
+  const slice = queueItems.slice(start, start + PAGE_SIZE);
+
+  queueCount.textContent = `${total} in queue`;
+  upcoming.innerHTML = slice.length
+    ? slice
+        .map(
+          (item, index) => `
+          <div class="list-item">
+            <span class="index">${start + index + 1}</span>
+            <span class="grow">
+              <strong>${escapeHtml(item.title)}</strong>
+              <span class="muted tiny">${escapeHtml(item.channel_name)} · requested by ${escapeHtml(item.requester_name)}</span>
+            </span>
+          </div>`,
+        )
+        .join("")
+    : `<div class="empty">No songs in the queue yet. <a href="/request">Send the first request →</a></div>`;
+
+  pager.hidden = total <= PAGE_SIZE;
+  pageInfo.textContent = `Page ${page}/${pages} · ${total} song${total === 1 ? "" : "s"}`;
+  prevBtn.disabled = page <= 1;
+  nextBtn.disabled = page >= pages;
+}
 
 function mmss(total) {
   if (!Number.isFinite(total) || total < 0) return "--:--";
@@ -84,21 +126,8 @@ function render(queue) {
   fetchedAt = Date.now();
   renderNow();
 
-  queueCount.textContent = `${queue.upcoming.length} in queue`;
-  upcoming.innerHTML = queue.upcoming.length
-    ? queue.upcoming
-        .map(
-          (item, index) => `
-          <div class="list-item">
-            <span class="index">${index + 1}</span>
-            <span class="grow">
-              <strong>${escapeHtml(item.title)}</strong>
-              <span class="muted tiny">${escapeHtml(item.channel_name)} · requested by ${escapeHtml(item.requester_name)}</span>
-            </span>
-          </div>`,
-        )
-        .join("")
-    : `<div class="empty">No songs in the queue yet. <a href="/request">Send the first request →</a></div>`;
+  queueItems = queue.upcoming || [];
+  renderUpcoming();
 
   historyCount.textContent = `${queue.history.length} recent`;
   if (queue.history.length) {
@@ -135,6 +164,17 @@ async function refresh() {
 }
 
 const refreshSoon = debounce(refresh, 400);
+
+prevBtn.addEventListener("click", () => {
+  if (page <= 1) return;
+  page -= 1;
+  renderUpcoming();
+});
+nextBtn.addEventListener("click", () => {
+  if (page >= pageCount()) return;
+  page += 1;
+  renderUpcoming();
+});
 
 refresh();
 setInterval(refresh, 3_000);

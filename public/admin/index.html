@@ -80,6 +80,21 @@
 
         <section class="card">
           <div class="card-title">
+            <div><span class="eyebrow" style="margin:0">Queue</span><h2 style="font-size:19px;margin:2px 0 0">Approved songs</h2></div>
+            <div class="row" style="gap:8px"><span class="badge" id="dash-queue-count">—</span><a class="btn btn-ghost btn-sm" href="/admin/queue">Manage</a></div>
+          </div>
+          <div id="dash-queue" class="stack"><div class="skeleton" style="height:52px"></div><div class="skeleton" style="height:52px"></div></div>
+          <div class="pager" id="dash-queue-pager" hidden>
+            <span class="pager-info" id="dash-queue-info">Page 1/1</span>
+            <span class="pager-acts">
+              <button class="btn btn-secondary btn-sm" id="dash-queue-prev" type="button">← Previous</button>
+              <button class="btn btn-secondary btn-sm" id="dash-queue-next" type="button">Next →</button>
+            </span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">
             <div><span class="eyebrow" style="margin:0">Moderation</span><h2 style="font-size:19px;margin:2px 0 0">Requests awaiting review</h2></div>
             <a class="btn btn-ghost btn-sm" href="/admin/requests">Open queue of requests</a>
           </div>

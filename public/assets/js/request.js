@@ -1,4 +1,4 @@
-import { api, escapeHtml, setStatus } from "./common.js";
+import { api, escapeHtml, getSupabase, setStatus } from "./common.js";
 
 const nameInput = document.querySelector("#name");
 const queryInput = document.querySelector("#query");
@@ -18,10 +18,15 @@ const successMessage = document.querySelector("#success-message");
 const anotherBtn = document.querySelector("#another-btn");
 const livePill = document.querySelector("#live-pill");
 const liveText = document.querySelector("#live-text");
+const banner = document.querySelector("#request-banner");
+const limitNote = document.querySelector("#limit-note");
+
+const DEVICE_KEY = "school-radio-device";
 
 let selected = null;
 let busy = false;
-let requestsClosed = false;
+let statusInfo = { requestsEnabled: true, canRequest: true, isAdmin: false, limit: 1, used: 0, retryAt: null, retryAfterSeconds: 0 };
+let countdownTimer = null;
 
 nameInput.value = localStorage.getItem("school-radio-name") || "";
 nameInput.addEventListener("input", () => {
@@ -29,43 +34,139 @@ nameInput.addEventListener("input", () => {
   updateHint();
 });
 
+/** A stable per-browser id. The server hashes it together with the IP, so
+    clearing localStorage alone does not reset the hourly limit. */
+function deviceId() {
+  let value = "";
+  try {
+    value = localStorage.getItem(DEVICE_KEY) || "";
+  } catch {
+    value = "";
+  }
+  if (!value) {
+    value = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    try {
+      localStorage.setItem(DEVICE_KEY, value);
+    } catch {
+      /* private mode: the id lives for this page only */
+    }
+  }
+  return value;
+}
+
+/** Sends the admin access token when an administrator is signed in, so the
+    server can exempt them from the hourly limit. */
+async function authToken() {
+  try {
+    const db = await getSupabase();
+    const { data } = await db.auth.getSession();
+    return data && data.session ? data.session.access_token : "";
+  } catch {
+    return "";
+  }
+}
+
+async function loadStatus() {
+  try {
+    const token = await authToken();
+    const response = await fetch(`/api/requests/status?device=${encodeURIComponent(deviceId())}`, {
+      headers: token ? { accept: "application/json", authorization: `Bearer ${token}` } : { accept: "application/json" },
+    });
+    if (!response.ok) return;
+    statusInfo = await response.json();
+    renderStatus();
+  } catch {
+    /* the submit itself reports a closed window or a limit */
+  }
+}
+
+function waitLabel(seconds) {
+  const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+  if (total >= 60) {
+    const minutes = Math.floor(total / 60);
+    const rest = total % 60;
+    return `${minutes} minute${minutes === 1 ? "" : "s"}${rest ? ` ${rest}s` : ""}`;
+  }
+  return `${total}s`;
+}
+
+function renderStatus() {
+  if (!statusInfo.requestsEnabled) {
+    banner.hidden = false;
+    banner.className = "card notice-closed";
+    banner.innerHTML = `
+      <div class="closed-title">REQUEST SEDANG DITUTUP 🔒</div>
+      <p style="margin:8px 0 0">Mohon tunggu informasi berikutnya. Request akan dibuka kembali sesuai pengumuman admin. Terima kasih sudah menunggu!</p>`;
+  } else {
+    banner.hidden = true;
+    banner.innerHTML = "";
+  }
+
+  if (!statusInfo.canRequest && statusInfo.requestsEnabled) {
+    limitNote.hidden = false;
+    limitNote.textContent = statusInfo.isAdmin
+      ? "Admin account: no hourly limit."
+      : `Limit ${statusInfo.limit} request per jam sudah terpakai. Kamu bisa request lagi dalam ${waitLabel(statusInfo.retryAfterSeconds)}.`;
+  } else if (statusInfo.isAdmin) {
+    limitNote.hidden = false;
+    limitNote.textContent = "Signed in as an administrator: no hourly limit applies.";
+  } else if (statusInfo.limit) {
+    limitNote.hidden = false;
+    limitNote.textContent = `Kamu masih punya ${Math.max(0, statusInfo.limit - statusInfo.used)} dari ${statusInfo.limit} request untuk jam ini.`;
+  } else {
+    limitNote.hidden = true;
+    limitNote.textContent = "";
+  }
+
+  updateHint();
+}
+
+function tickCountdown() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+  if (!statusInfo.retryAt || statusInfo.isAdmin) return;
+  countdownTimer = setInterval(() => {
+    const left = Math.ceil((new Date(statusInfo.retryAt).getTime() - Date.now()) / 1000);
+    if (left <= 0) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      void loadStatus();
+      return;
+    }
+    statusInfo.retryAfterSeconds = left;
+    statusInfo.canRequest = false;
+    renderStatus();
+  }, 1000);
+}
+
 function setBusy(value) {
   busy = value;
   searchBtn.disabled = value;
-  submitBtn.disabled = value || requestsClosed;
+  submitBtn.disabled = value || !selected || !statusInfo.requestsEnabled || !statusInfo.canRequest || !nameInput.value.trim();
   searchBtn.textContent = value ? "Working…" : "Search";
   submitBtn.textContent = value ? "Sending…" : "Submit request";
 }
 
 function updateHint() {
-  if (requestsClosed) {
-    submitHint.textContent = "The studio has closed song requests.";
+  if (!statusInfo.requestsEnabled) {
+    submitHint.textContent = "Request sedang ditutup. Coba lagi setelah admin membukanya.";
     submitBtn.disabled = true;
     return;
   }
   if (!selected) {
     submitHint.textContent = "";
+    submitBtn.disabled = true;
     return;
   }
-  submitHint.textContent = nameInput.value.trim() ? "One request per song. Rate limits apply." : "Enter your name before submitting.";
-  submitBtn.disabled = busy || !nameInput.value.trim();
-}
-
-/** The studio can close requests from Settings; show that before a visitor
-    spends time picking a song. */
-async function loadRequestWindow() {
-  try {
-    const response = await fetch("/api/config", { headers: { accept: "application/json" } });
-    if (!response.ok) return;
-    const config = await response.json();
-    if (config.requestsEnabled === false) {
-      requestsClosed = true;
-      setStatus(status, "Song requests are closed right now. You can still browse the queue.", "error");
-      updateHint();
-    }
-  } catch {
-    /* the submit itself reports a closed window if the check fails here */
+  if (!statusInfo.canRequest) {
+    submitHint.textContent = `Limit ${statusInfo.limit} request per jam tercapai. Kamu bisa request lagi dalam ${waitLabel(statusInfo.retryAfterSeconds)}.`;
+    submitBtn.disabled = true;
+    return;
   }
+  submitHint.textContent = nameInput.value.trim() ? `Maksimal ${statusInfo.limit} request per jam per perangkat.` : "Enter your name before submitting.";
+  submitBtn.disabled = busy || !nameInput.value.trim();
 }
 
 function renderResults(videos) {
@@ -117,6 +218,8 @@ searchForm.addEventListener("submit", async (event) => {
       setStatus(status, "");
     }
   } catch (error) {
+    results.innerHTML = `<div class="empty">Search is unavailable right now. Please try again in a minute.</div>`;
+    resultCount.textContent = "—";
     setStatus(status, error.message, "error");
   } finally {
     setBusy(false);
@@ -134,14 +237,18 @@ submitBtn.addEventListener("click", async () => {
   setBusy(true);
   setStatus(status, "");
   try {
+    const token = await authToken();
+    const headers = token ? { authorization: `Bearer ${token}` } : {};
     await api("/api/requests", {
       method: "POST",
+      headers,
       body: {
         requesterName,
         videoId: selected.id,
         title: selected.title,
         channelName: selected.channelName,
         thumbnailUrl: selected.thumbnailUrl,
+        deviceId: deviceId(),
       },
     });
     successMessage.textContent = "Thanks! The studio will review your request.";
@@ -151,9 +258,15 @@ submitBtn.addEventListener("click", async () => {
     queryInput.value = "";
     results.innerHTML = `<div class="empty">Search for another song to request it.</div>`;
     resultCount.textContent = "—";
+    await loadStatus();
+    tickCountdown();
   } catch (error) {
     setStatus(status, error.message, "error");
-    if (error.status === 429) successCard.hidden = true;
+    if (error.status === 429 || error.status === 403) {
+      successCard.hidden = true;
+      await loadStatus();
+      tickCountdown();
+    }
   } finally {
     setBusy(false);
   }
@@ -184,4 +297,9 @@ async function loadLive() {
 }
 
 loadLive();
-loadRequestWindow();
+await loadStatus();
+tickCountdown();
+setBusy(false);
+setInterval(() => {
+  void loadStatus();
+}, 20_000);

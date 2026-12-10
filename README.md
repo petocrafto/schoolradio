@@ -122,7 +122,8 @@ static site and the API.
 | --- | --- | --- | --- |
 | GET | `/api/config` | public | Supabase URL + anon key + whether requests are open |
 | GET | `/api/public/queue` | public | Current track, approved queue, recent history |
-| GET | `/api/search?q=` | public | Invidious video search (up to 8 results, 30s in-memory cache) |
+| GET | `/api/search?q=` | public | Invidious video search (12 results, 60s cache, instance fallback) |
+| GET | `/api/requests/status?device=` | public | Whether this device may request, and when it may again |
 | POST | `/api/requests` | public, rate limited | Submit a song request (403 while requests are closed) |
 | GET | `/api/player/schedule` | public | Active and next programme |
 | GET | `/api/player` | public | Device state and radio settings |
@@ -130,6 +131,7 @@ static site and the API.
 | GET | `/api/admin/me` | admin | Verify the session is an administrator |
 | GET | `/api/admin/overview` | admin | Dashboard totals and today's sessions |
 | GET/PATCH/DELETE | `/api/admin/requests` | admin | List, moderate, reorder, delete requests |
+| POST | `/api/admin/queue` | admin | Move one approved song to an absolute position |
 | GET | `/api/admin/history` | admin | Last 200 playback records |
 | GET | `/api/admin/statistics` | admin | Seven-day playback series and totals |
 | GET/POST/PATCH/DELETE | `/api/admin/schedules` | admin | Weekly sessions and date overrides |
@@ -197,7 +199,7 @@ ads remain in effect.
 - A player that dies while holding a request is released after 60 seconds: the
   next claim marks that request `skipped` (`player_timeout`) and closes requests
   left in `playing` with no device pointing at them.
-- Request throttling hashes the client IP in Postgres. Ensure your reverse proxy sets `X-Forwarded-For` truthfully.
+- Request throttling hashes the browser device id together with the client IP in `request_rate_events`, so clearing localStorage does not reset the hourly limit. The limit is three requests per hour by default (Settings) and administrators are exempt. Ensure your reverse proxy sets `X-Forwarded-For` truthfully.
 - Start behaviours are stored and displayed but not executed by the player;
   a track is stopped when its programme session ends.
 - Playback requires the player to be online; queued emergency commands are delivered on its next heartbeat.
