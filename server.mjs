@@ -178,6 +178,6 @@ const config = configuration();
 server.listen(PORT, () => {
   console.log(`School Radio listening on http://localhost:${PORT}`);
   console.log(`Supabase: ${config.supabaseUrl}`);
-  console.log(`YouTube search: ${config.hasYouTubeKey ? "enabled" : "not configured"}`);
+  console.log(`Invidious search: ${config.hasSearchProvider ? "enabled" : "not configured"}`);
   console.log(`Player token: ${config.hasPlayerToken ? "configured" : "missing"}`);
 });

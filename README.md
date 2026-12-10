@@ -1,6 +1,6 @@
 # School Radio
 
-A station website and control room built with plain **HTML, CSS and JavaScript**, served by a small dependency-free Node.js server. Supabase provides authentication, Postgres, and Realtime; YouTube Data API provides song search.
+A station website and control room built with plain **HTML, CSS and JavaScript**, served by a small dependency-free Node.js server. Supabase provides authentication, Postgres, and Realtime; an Invidious instance provides song search. YouTube IFrame API remains the playback engine.
 
 No build step, no framework, no bundler. `node server.mjs` serves the site and the JSON API.
 
@@ -37,7 +37,6 @@ to that one function, keeping the deployment at a single serverless function
 
 - Node.js 20+.
 - A Supabase project with Auth enabled.
-- YouTube Data API v3 key with the YouTube Data API enabled.
 
 ## Configuration
 
@@ -48,11 +47,10 @@ Copy `.env.example` to `.env.local` and fill in:
 | `SUPABASE_URL` | Supabase project URL (also accepted: `NEXT_PUBLIC_SUPABASE_URL`) |
 | `SUPABASE_ANON_KEY` | Public anon key, sent to the browser for Auth and Realtime |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only key for the API; never sent to the browser |
-| `YOUTUBE_API_KEY` | Server-only YouTube Data API key |
 | `PLAYER_DEVICE_TOKEN` | Shared bearer secret the player computer sends |
 | `PORT` | HTTP port, default `3000` |
 
-`GET /api/config` exposes only the Supabase URL and anon key. The service-role key, YouTube key, and player token never leave the server.
+`GET /api/config` exposes only the Supabase URL and anon key. The service-role key and player token never leave the server. Song search uses the Invidious instance at `https://yt.chocolatemoo53.com`; no YouTube Data API key is required. YouTube playback still uses the YouTube IFrame API.
 
 ## Database
 
@@ -96,7 +94,7 @@ serverless function in `api/index.js`, reached through the `/api/(.*)` rewrite i
 4. Add the environment variables from the table above under
    **Settings → Environment Variables** (Production and Preview):
    `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`,
-   `YOUTUBE_API_KEY`, `PLAYER_DEVICE_TOKEN`.
+   `PLAYER_DEVICE_TOKEN`.
 5. Deploy. Then open `https://<project>.vercel.app` and `/admin`.
 
 Notes specific to Vercel:
@@ -124,7 +122,7 @@ static site and the API.
 | --- | --- | --- | --- |
 | GET | `/api/config` | public | Supabase URL + anon key + whether requests are open |
 | GET | `/api/public/queue` | public | Current track, approved queue, recent history |
-| GET | `/api/search?q=` | public | YouTube search (8 results, 30s in-memory cache) |
+| GET | `/api/search?q=` | public | Invidious video search (up to 8 results, 30s in-memory cache) |
 | POST | `/api/requests` | public, rate limited | Submit a song request (403 while requests are closed) |
 | GET | `/api/player/schedule` | public | Active and next programme |
 | GET | `/api/player` | public | Device state and radio settings |
