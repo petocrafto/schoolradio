@@ -102,6 +102,8 @@ function renderStatus() {
     banner.innerHTML = "";
   }
 
+  applyClosedLock();
+
   if (!statusInfo.canRequest && statusInfo.requestsEnabled) {
     limitNote.hidden = false;
     limitNote.textContent = statusInfo.isAdmin
@@ -119,6 +121,28 @@ function renderStatus() {
   }
 
   updateHint();
+}
+
+/** While requests are closed the whole form is inert: no name, no search and
+    no result can be picked, matching the closed banner. */
+function applyClosedLock() {
+  const closed = !statusInfo.requestsEnabled;
+  nameInput.disabled = closed;
+  queryInput.disabled = closed;
+  searchBtn.disabled = closed;
+  nameInput.placeholder = closed ? "Requests are closed" : "e.g. Aisyah";
+  queryInput.placeholder = closed ? "Requests are closed" : "Song, artist, or video";
+  searchForm.classList.toggle("form-locked", closed);
+  results.classList.toggle("form-locked", closed);
+  if (closed) {
+    selected = null;
+    selectedPanel.hidden = true;
+    results.innerHTML = `<div class="empty">Request sedang ditutup. Kamu bisa melihat queue yang sedang berjalan.</div>`;
+    resultCount.textContent = "—";
+  } else if (results.querySelector(".empty") && !results.querySelector(".result")) {
+    results.innerHTML = `<div class="empty">Search for a song to see YouTube results here.</div>`;
+    resultCount.textContent = "—";
+  }
 }
 
 function tickCountdown() {
@@ -143,8 +167,9 @@ function tickCountdown() {
 
 function setBusy(value) {
   busy = value;
-  searchBtn.disabled = value;
-  submitBtn.disabled = value || !selected || !statusInfo.requestsEnabled || !statusInfo.canRequest || !nameInput.value.trim();
+  const closed = !statusInfo.requestsEnabled;
+  searchBtn.disabled = value || closed;
+  submitBtn.disabled = value || closed || !selected || !statusInfo.canRequest || !nameInput.value.trim();
   searchBtn.textContent = value ? "Working…" : "Search";
   submitBtn.textContent = value ? "Sending…" : "Submit request";
 }
@@ -189,6 +214,7 @@ function renderResults(videos) {
 }
 
 function select(video) {
+  if (!statusInfo.requestsEnabled) return;
   selected = video;
   results.querySelectorAll(".result").forEach((element) => element.classList.toggle("selected", element.dataset.id === video.id));
   selectedTitle.textContent = video.title;
@@ -200,6 +226,10 @@ function select(video) {
 
 searchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!statusInfo.requestsEnabled) {
+    setStatus(status, "REQUEST SEDANG DITUTUP 🔒 Mohon tunggu informasi berikutnya.", "error");
+    return;
+  }
   const query = queryInput.value.trim();
   if (query.length < 2) {
     setStatus(status, "Type at least two characters to search.", "error");
@@ -227,6 +257,10 @@ searchForm.addEventListener("submit", async (event) => {
 });
 
 submitBtn.addEventListener("click", async () => {
+  if (!statusInfo.requestsEnabled) {
+    setStatus(status, "REQUEST SEDANG DITUTUP 🔒 Mohon tunggu informasi berikutnya.", "error");
+    return;
+  }
   if (!selected || busy) return;
   const requesterName = nameInput.value.trim();
   if (!requesterName) {
@@ -296,10 +330,15 @@ async function loadLive() {
   }
 }
 
+// Nothing is typeable until the server says whether requests are open.
+nameInput.disabled = true;
+queryInput.disabled = true;
+searchBtn.disabled = true;
+
 loadLive();
 await loadStatus();
 tickCountdown();
 setBusy(false);
 setInterval(() => {
   void loadStatus();
-}, 20_000);
+}, 10_000);

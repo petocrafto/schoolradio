@@ -14,11 +14,52 @@
       <div class="app-content">
         <section class="card">
           <div class="card-title">
-            <div><span class="eyebrow" style="margin:0">Playback order</span><h2 style="font-size:19px;margin:2px 0 0">Approved queue</h2></div>
-            <div class="row" style="gap:8px"><span class="badge" id="queue-count">—</span><button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">Refresh</button></div>
+            <div><span class="eyebrow" style="margin:0">Moderation</span><h2 style="font-size:19px;margin:2px 0 0">Waiting for approval</h2></div>
+            <div class="row" style="gap:8px"><span class="badge" id="pending-count">—</span><button class="btn btn-ghost btn-sm" id="refresh-btn" type="button">Refresh</button></div>
           </div>
-          <p class="help" style="margin-top:-6px">Type a position and press Save to move a song, or use the arrows. The player picks the first approved track when it is ready for the next song.</p>
-          <div id="queue-list" class="stack" style="margin-top:14px">
+          <p class="help" style="margin-top:-6px">Tick the songs you want to handle, then approve, reject or delete them in one go.</p>
+
+          <div class="bulk-bar" id="pending-bulk" hidden>
+            <span class="bulk-info" id="pending-bulk-info">0 selected</span>
+            <span class="row wrap" style="gap:6px" id="pending-bulk-actions">
+              <button class="btn btn-sm" data-bulk="approve" type="button">Approve selected</button>
+              <button class="btn btn-secondary btn-sm" data-bulk="reject" type="button">Reject selected</button>
+              <button class="btn btn-ghost btn-sm" data-bulk="delete" type="button">Delete selected</button>
+            </span>
+          </div>
+
+          <label class="select-all"><input type="checkbox" id="pending-all"> Select all on this page</label>
+
+          <div id="pending-list" class="stack">
+            <div class="skeleton" style="height:78px"></div>
+            <div class="skeleton" style="height:78px"></div>
+          </div>
+          <div class="pager" id="pending-pager" hidden>
+            <span class="pager-info" id="pending-page-info">Page 1/1</span>
+            <span class="pager-acts">
+              <button class="btn btn-secondary btn-sm" id="pending-prev" type="button">← Previous</button>
+              <button class="btn btn-secondary btn-sm" id="pending-next" type="button">Next →</button>
+            </span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">
+            <div><span class="eyebrow" style="margin:0">Playback order</span><h2 style="font-size:19px;margin:2px 0 0">Approved queue</h2></div>
+            <div class="row" style="gap:8px"><span class="badge" id="queue-count">—</span></div>
+          </div>
+          <p class="help" style="margin-top:-6px">Type a position and press Save to move a song, or use the arrows. Tick several songs to remove them together. The player picks the first approved track when it is ready for the next song.</p>
+
+          <div class="bulk-bar" id="approved-bulk" hidden>
+            <span class="bulk-info" id="approved-bulk-info">0 selected</span>
+            <span class="row wrap" style="gap:6px" id="approved-bulk-actions">
+              <button class="btn btn-ghost btn-sm" data-bulk="remove" type="button">Remove selected</button>
+            </span>
+          </div>
+
+          <label class="select-all"><input type="checkbox" id="approved-all"> Select all on this page</label>
+
+          <div id="queue-list" class="stack" style="margin-top:6px">
             <div class="skeleton" style="height:78px"></div>
             <div class="skeleton" style="height:78px"></div>
             <div class="skeleton" style="height:78px"></div>

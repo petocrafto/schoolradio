@@ -23,6 +23,18 @@
 
         <section class="card">
           <div class="card-title"><h2 style="font-size:19px" id="list-title">Requests awaiting review</h2><span class="badge" id="list-count">—</span></div>
+
+          <div class="bulk-bar" id="bulk-bar" hidden>
+            <span class="bulk-info" id="bulk-info">0 selected</span>
+            <span class="row wrap" style="gap:6px" id="bulk-actions">
+              <button class="btn btn-sm" data-bulk="approve" type="button">Approve selected</button>
+              <button class="btn btn-secondary btn-sm" data-bulk="reject" type="button">Reject selected</button>
+              <button class="btn btn-ghost btn-sm" data-bulk="delete" type="button">Delete selected</button>
+            </span>
+          </div>
+
+          <label class="select-all"><input type="checkbox" id="select-all"> Select all</label>
+
           <div id="request-list" class="stack">
             <div class="skeleton" style="height:78px"></div>
             <div class="skeleton" style="height:78px"></div>
