@@ -44,6 +44,50 @@ let loadWatchdog = null;
 let unlocked = false;
 let volume = Number(localStorage.getItem("school-radio-volume") || 70);
 let lastStudioVolume = null;
+
+/* Multi-player sync: the server keeps one timeline, both players follow it.
+   Corrections only happen when the drift is real, so audio does not jump. */
+const SYNC_TOLERANCE_S = 3;
+const SYNC_MIN_SEEK_MS = 20_000;
+const SYNC_HARD_MIN_MS = 8_000;
+let lastSyncSeek = 0;
+let syncAppliedFor = null;
+let pendingSync = null;
+let lastSyncSnapshot = null;
+const seenCommands = new Set();
+
+/** Matches a snapshot against a video id without needing the loaded song. */
+function syncMatchesVideo(sync, videoId) {
+  return Boolean(sync && videoId && sync.videoId === videoId);
+}
+
+/* Commands are broadcast to every player, so each device remembers the ids it
+   already executed. Persisted so a reload cannot run "stop" twice. */
+const SEEN_KEY = "school-radio-seen-commands";
+
+function loadSeenCommands() {
+  try {
+    const raw = localStorage.getItem(SEEN_KEY);
+    if (!raw) return;
+    const ids = JSON.parse(raw);
+    if (Array.isArray(ids)) ids.slice(-40).forEach((id) => seenCommands.add(id));
+  } catch {
+    /* storage disabled */
+  }
+}
+
+function rememberCommand(id) {
+  if (!id) return true;
+  if (seenCommands.has(id)) return false;
+  seenCommands.add(id);
+  if (seenCommands.size > 40) seenCommands.delete(seenCommands.values().next().value);
+  try {
+    localStorage.setItem(SEEN_KEY, JSON.stringify([...seenCommands].slice(-40)));
+  } catch {
+    /* storage disabled */
+  }
+  return true;
+}
 let quality = localStorage.getItem("school-radio-quality") || "default";
 let currentSong = null;
 let heartbeatTimer = null;
@@ -112,6 +156,77 @@ function playbackProgress() {
   } catch {
     return { position: null, duration: null };
   }
+}
+
+/* --------------------------------------------------- multi-player sync */
+
+function seekToPosition(seconds) {
+  if (!ytPlayer || !ytReady) return;
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value < 0) return;
+  try {
+    ytPlayer.seekTo(value, true);
+  } catch (error) {
+    console.warn("[player] seek failed:", error.message);
+  }
+  lastSyncSeek = Date.now();
+}
+
+/** True when the snapshot describes the song this player has loaded. */
+function syncMatches(sync) {
+  if (!sync || !currentSong) return false;
+  if (sync.requestId && currentSong.id) return sync.requestId === currentSong.id;
+  if (sync.videoId) return sync.videoId === currentSong.video_id;
+  return false;
+}
+
+/** Aligns once when the song starts, then only corrects real drift. */
+function applySync(sync) {
+  if (!sync) return;
+  lastSyncSnapshot = sync;
+  if (!syncMatches(sync)) return;
+  if (!ytPlayer || !ytReady) return;
+  let position;
+  try {
+    position = Number(ytPlayer.getCurrentTime());
+  } catch {
+    return;
+  }
+  const target = Number(sync.targetPosition);
+  if (!Number.isFinite(position) || !Number.isFinite(target)) return;
+  const key = sync.requestId || sync.videoId;
+  const delta = target - position;
+  if (syncAppliedFor !== key) {
+    syncAppliedFor = key;
+    if (Math.abs(delta) > 1.2) seekToPosition(target);
+    return;
+  }
+  if (Math.abs(delta) <= SYNC_TOLERANCE_S) return;
+  // Never seek twice within a few seconds, whatever the drift.
+  const since = Date.now() - lastSyncSeek;
+  if (since < SYNC_HARD_MIN_MS) return;
+  // Small drift waits for the long cooldown; a big one may correct sooner.
+  if (Math.abs(delta) < 8 && since < SYNC_MIN_SEEK_MS) return;
+  console.info("[player] sync correction:", Math.round(delta * 10) / 10 + "s");
+  seekToPosition(target);
+}
+
+/** A player that connects while a song is on air joins it at the current
+    position instead of waiting for the next command. */
+function adoptSync(sync) {
+  if (!sync || currentSong || stoppedByUser) return;
+  if (!sync.videoId || sync.state !== "playing") return;
+  console.info("[player] adopting the running broadcast");
+  startVideo(
+    {
+      id: sync.requestId || null,
+      video_id: sync.videoId,
+      title: sync.title || "Studio playback",
+      channel_name: sync.channelName || "YouTube",
+      requester_name: "Studio",
+    },
+    sync,
+  );
 }
 
 function renderSong() {
@@ -189,8 +304,24 @@ async function initYouTube() {
         applyQuality(quality);
         if (pendingVideoId) {
           const videoId = pendingVideoId;
+          const startAt = pendingSync && Number(pendingSync.targetPosition) > 1.5 ? Number(pendingSync.targetPosition) : 0;
           pendingVideoId = null;
-          ytPlayer.loadVideoById(videoId);
+          if (startAt) {
+            try {
+              ytPlayer.loadVideoById({ videoId, startSeconds: startAt });
+              syncAppliedFor = (pendingSync && (pendingSync.requestId || pendingSync.videoId)) || null;
+              lastSyncSeek = Date.now();
+            } catch {
+              ytPlayer.loadVideoById(videoId);
+            }
+          } else {
+            try {
+              ytPlayer.loadVideoById({ videoId, startSeconds: 0 });
+            } catch {
+              ytPlayer.loadVideoById(videoId);
+            }
+          }
+          pendingSync = null;
         } else {
           setState(unlocked ? "Ready" : "Ready — press Start playback");
         }
@@ -255,7 +386,16 @@ async function handleVideoError(code) {
   if (retryable && broken.retried !== true) {
     broken.retried = true;
     setState(`Video problem (error ${code}) — retrying`);
-    if (ytPlayer && ytReady) ytPlayer.loadVideoById(broken.video_id);
+    // Resume where the broadcast is, not from the beginning.
+    const at = lastSyncSnapshot && syncMatchesVideo(lastSyncSnapshot, broken.video_id) ? Number(lastSyncSnapshot.targetPosition) : 0;
+    if (ytPlayer && ytReady) {
+      try {
+        if (at > 1.5) ytPlayer.loadVideoById({ videoId: broken.video_id, startSeconds: at });
+        else ytPlayer.loadVideoById(broken.video_id);
+      } catch {
+        ytPlayer.loadVideoById(broken.video_id);
+      }
+    }
     return;
   }
 
@@ -273,20 +413,41 @@ async function handleVideoError(code) {
 
 /* -------------------------------------------------------------- player */
 
-/** Loads a video into the player, whether or not the iframe is ready yet. */
-function startVideo(song) {
+/** Loads a video into the player, whether or not the iframe is ready yet.
+    `sync` (optional) starts the video at the shared position instead of zero. */
+function startVideo(song, sync) {
   stoppedByUser = false;
   autoStoppedForSession = false;
   sessionBound = Boolean(scheduleState && scheduleState.active);
   sessionKey = scheduleState && scheduleState.active ? sessionIdentity(scheduleState.active) : null;
   currentSong = song;
+  syncAppliedFor = null;
+  pendingSync = null;
+  const startSeconds = sync && Number(sync.targetPosition) > 1.5 ? Number(sync.targetPosition) : 0;
   renderSong();
   clearTimeout(loadWatchdog);
   if (ytPlayer && ytReady) {
-    ytPlayer.loadVideoById(song.video_id);
+    if (startSeconds) {
+      try {
+        ytPlayer.loadVideoById({ videoId: song.video_id, startSeconds });
+        syncAppliedFor = sync.requestId || sync.videoId;
+        lastSyncSeek = Date.now();
+      } catch {
+        ytPlayer.loadVideoById(song.video_id);
+      }
+    } else {
+      // Always restart at the beginning: loading the same id again would resume
+      // where the previous run stopped and break the shared timeline.
+      try {
+        ytPlayer.loadVideoById({ videoId: song.video_id, startSeconds: 0 });
+      } catch {
+        ytPlayer.loadVideoById(song.video_id);
+      }
+    }
     applyQuality(quality);
   } else {
     pendingVideoId = song.video_id;
+    pendingSync = sync || null;
   }
   setState("Loading video…");
   loadWatchdog = setTimeout(() => {
@@ -316,6 +477,7 @@ async function stopPlayback(reason, { record = true, markStopped = true } = {}) 
   clearTimeout(loadWatchdog);
   loadWatchdog = null;
   pendingVideoId = null;
+  pendingSync = null;
   if (markStopped) stoppedByUser = true;
   if (reason === "session_ended") {
     stoppedByUser = true;
@@ -361,7 +523,8 @@ async function nextSong(force = false) {
       setState(claimMessage(data.reason));
       return;
     }
-    startVideo(data.item);
+    if (data.reason === "joined") console.info("[player] joined the running broadcast");
+    startVideo(data.item, data.sync);
   } catch (error) {
     setState("Reconnecting…");
   } finally {
@@ -421,12 +584,20 @@ async function heartbeat() {
     }
     const commands = data.commands || [];
     for (const command of commands) {
+      // The server already tracks per-device acks; this guards a repeated reply.
+      if (!rememberCommand(command.id)) continue;
       if (command.command === "emergency_stop") {
         await stopPlayback("emergency_stop");
         setState("Emergency stopped");
       } else if (command.command === "emergency_resume") {
         setState("Ready — emergency stop unlocked");
-        await nextSong(true);
+        // Resume the broadcast that was interrupted, not the next queue song.
+        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId) {
+          stoppedByUser = false;
+          adoptSync(lastSyncSnapshot);
+        } else {
+          await nextSong(true);
+        }
       } else if (command.command === "pause") {
         if (ytPlayer && ytReady) ytPlayer.pauseVideo();
         setState("Paused");
@@ -471,6 +642,9 @@ async function heartbeat() {
         if (Number.isFinite(value)) applyVolume(value);
       }
     }
+    // Follow the shared timeline. This is a no-op unless the drift is real.
+    applySync(data.sync);
+    adoptSync(data.sync);
     maybeAutoPlay();
   } catch {
     setDeviceState("Reconnecting…", false);
@@ -758,4 +932,5 @@ volumeInput.value = String(volume);
 volumeValue.textContent = volume + "%";
 qualitySelect.value = quality;
 clockElement.textContent = clockFormat(new Date());
+loadSeenCommands();
 connect();

@@ -164,6 +164,28 @@ wakes at the next start time). `/player` still needs its one-time
 **Start playback** click to satisfy the browser autoplay policy; `/player2`
 behaves the same way after the first PLAY.
 
+### Two players, one broadcast
+
+Two (or more) player pages can stay on air together with the same
+`PLAYER_DEVICE_TOKEN`. Each page keeps its own device id, so the dashboard sees
+them as separate devices while sharing one token.
+
+- **Commands are broadcast.** A command is delivered to every connected device
+  once. A device only receives commands newer than its previous heartbeat, and
+  it also remembers the command ids it ran (in `localStorage`), so nothing runs
+  twice — not even after a reload.
+- **One timeline.** `system_settings.playback_sync` holds the song, the position
+  and the moment that position was measured. The player that starts a song is the
+  leader and refreshes that row at most every 5 seconds; the others only read it.
+  Leadership moves to another device only when the old leader stops reporting.
+- **Joining late.** A player that connects while a song is on air loads that
+  video at the current position instead of starting from zero, and a device that
+  reloads rejoins the running broadcast the same way.
+- **Seeking is rare.** The first alignment happens once per song. Afterwards a
+  correction only runs when the drift exceeds 3 seconds, never twice within
+  8 seconds, and small drift waits 20 seconds. Pause/resume update the timeline
+  immediately, so both devices stop and start together.
+
 ### Player 2 compatibility baseline
 
 `/player2` deliberately avoids anything that older Chromium/Firefox builds on
@@ -194,9 +216,9 @@ ads remain in effect.
   unsupported by current browser vendors; `/player2` avoids modern-only syntax
   but the browser must still support TLS and the YouTube embed.
 - The player token is a shared bearer secret. Serve the site over TLS and rotate the token if it leaks.
-- Studio commands are global except `play` with a video, which is addressed to
-  the device with the newest heartbeat. Transport commands (`pause`, `next`, …)
-  are still consumed by whichever player beats first, so run one player per station.
+- Studio commands reach every connected player once. A command leaves the
+  delivery window after 60 seconds, so a device that was offline longer misses it.
+  `play` with an explicit `payload.targetDeviceId` still narrows to one device.
 - A player that dies while holding a request is released after 60 seconds: the
   next claim marks that request `skipped` (`player_timeout`) and closes requests
   left in `playing` with no device pointing at them.

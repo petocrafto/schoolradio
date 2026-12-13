@@ -71,6 +71,48 @@
   var emergencyHeld = false;
   var lastStudioVolume = null;
 
+  /* Multi-player sync: the server owns the timeline, both players follow it.
+     Only real drift is corrected, so audio never jumps repeatedly. */
+  var SYNC_TOLERANCE = 3;
+  var SYNC_MIN_SEEK_MS = 20000;
+  var SYNC_HARD_MIN_MS = 8000;
+  var lastSyncSeek = 0;
+  var syncAppliedFor = null;
+  var pendingSync = null;
+  var lastSyncSnapshot = null;
+  var seenCommands = {};
+  var seenOrder = [];
+  var SEEN_KEY = "school-radio-seen-commands-p2";
+
+  function loadSeenCommands() {
+    var raw = storeGet(SEEN_KEY);
+    if (!raw) return;
+    try {
+      var ids = JSON.parse(raw);
+      if (Object.prototype.toString.call(ids) === "[object Array]") {
+        for (var i = 0; i < ids.length; i++) {
+          if (typeof ids[i] === "string") {
+            seenCommands[ids[i]] = true;
+            seenOrder.push(ids[i]);
+          }
+        }
+      }
+    } catch (e) {
+      /* ignore corrupt value */
+    }
+  }
+
+  /** True when this command has not run on this device yet. */
+  function rememberCommand(id) {
+    if (!id) return true;
+    if (seenCommands[id]) return false;
+    seenCommands[id] = true;
+    seenOrder.push(id);
+    while (seenOrder.length > 40) delete seenCommands[seenOrder.shift()];
+    storeSet(SEEN_KEY, JSON.stringify(seenOrder.slice(-40)));
+    return true;
+  }
+
   /* ---------------------------------------------------------------- helpers */
 
   function el(id) {
@@ -479,8 +521,14 @@
           applyQuality();
           if (queuedVideoId) {
             var id = queuedVideoId;
+            var startAt = pendingSync && Number(pendingSync.targetPosition) > 1.5 ? Number(pendingSync.targetPosition) : 0;
             queuedVideoId = null;
-            loadVideo(id);
+            if (startAt) {
+              syncAppliedFor = pendingSync.requestId || pendingSync.videoId;
+              lastSyncSeek = nowMs();
+            }
+            pendingSync = null;
+            loadVideo(id, startAt);
           }
           flushQueue(true);
         },
@@ -506,15 +554,67 @@
     });
   }
 
-  function loadVideo(videoId) {
+  function loadVideo(videoId, startSeconds) {
     try {
-      ytPlayer.loadVideoById(videoId);
+      if (startSeconds && startSeconds > 1.5) ytPlayer.loadVideoById(videoId, startSeconds);
+      else ytPlayer.loadVideoById({ videoId: videoId, startSeconds: 0 });
     } catch (e) {
       notify("err", "Could not start the video.");
     }
     applyQuality();
     setNowState("LOADING", "");
     armWatchdog(videoId);
+  }
+
+  function seekToPosition(seconds) {
+    if (!ytPlayer || !ytReady) return;
+    var value = Number(seconds);
+    if (!isFinite(value) || value < 0) return;
+    try {
+      ytPlayer.seekTo(value, true);
+    } catch (e) {
+      /* ignore */
+    }
+    lastSyncSeek = nowMs();
+  }
+
+  /** True when the snapshot describes the song loaded on this device. */
+  function syncMatches(sync) {
+    if (!sync || !currentSong) return false;
+    if (sync.requestId && currentSong.id) return sync.requestId === currentSong.id;
+    if (sync.videoId) return sync.videoId === currentSong.video_id;
+    return false;
+  }
+
+  /** Aligns once at the start, then only corrects drift above the tolerance. */
+  function applySync(sync) {
+    if (!sync) return;
+    lastSyncSnapshot = sync;
+    if (!syncMatches(sync)) return;
+    if (!ytPlayer || !ytReady) return;
+    var position;
+    try {
+      position = Number(ytPlayer.getCurrentTime());
+    } catch (e) {
+      return;
+    }
+    var target = Number(sync.targetPosition);
+    if (!isFinite(position) || !isFinite(target)) return;
+    var key = sync.requestId || sync.videoId;
+    var delta = target - position;
+    if (syncAppliedFor !== key) {
+      syncAppliedFor = key;
+      if (Math.abs(delta) > 1.2) seekToPosition(target);
+      return;
+    }
+    if (Math.abs(delta) <= SYNC_TOLERANCE) return;
+    // Never seek twice within a few seconds, whatever the drift.
+    var since = nowMs() - lastSyncSeek;
+    if (since < SYNC_HARD_MIN_MS) return;
+    // Small drift waits for the long cooldown; a big one may correct sooner.
+    if (Math.abs(delta) < 8 && since < SYNC_MIN_SEEK_MS) return;
+    logLine("warn", "Sync correction " + (Math.round(delta * 10) / 10) + "s");
+    seekToPosition(target);
   }
 
   function applyQuality() {
@@ -559,12 +659,14 @@
 
   /* ---------------------------------------------------------------- playback */
 
-  function playSong(song) {
+  function playSong(song, sync) {
     currentSong = song;
     stoppedByUser = false;
     autoStopped = false;
     sessionBound = false;
     sessionKey = null;
+    syncAppliedFor = null;
+    var startSeconds = sync && Number(sync.targetPosition) > 1.5 ? Number(sync.targetPosition) : 0;
 
     if (lastScheduleAt > 0) {
       request("GET", "/api/player/schedule", null, null, function (res) {
@@ -585,9 +687,34 @@
         notify("err", "The YouTube player could not load on this browser.");
         return;
       }
-      if (ytReady) loadVideo(song.video_id);
-      else queuedVideoId = song.video_id;
+      if (ytReady) {
+        if (startSeconds) {
+          syncAppliedFor = sync.requestId || sync.videoId;
+          lastSyncSeek = nowMs();
+        }
+        loadVideo(song.video_id, startSeconds);
+      } else {
+        queuedVideoId = song.video_id;
+        pendingSync = startSeconds ? sync : null;
+      }
     });
+  }
+
+  /** A player that connects while a song is on air joins it where it is. */
+  function adoptSync(sync) {
+    if (!sync || currentSong || stoppedByUser) return;
+    if (!sync.videoId || sync.state !== "playing") return;
+    notify("ok", "Following the broadcast already on air.");
+    playSong(
+      {
+        id: sync.requestId || null,
+        video_id: sync.videoId,
+        title: sync.title || "Studio playback",
+        channel_name: sync.channelName || "YouTube",
+        requester_name: "Studio"
+      },
+      sync
+    );
   }
 
   function claim(force) {
@@ -644,7 +771,8 @@
       }
 
       lastClaimReason = "";
-      playSong(item);
+      if (reason === "joined") notify("ok", "Joined the broadcast already on air.");
+      playSong(item, res.data.sync);
     });
   }
 
@@ -662,6 +790,7 @@
   function stopPlayback(reason) {
     clearWatchdog();
     queuedVideoId = null;
+    pendingSync = null;
     var stopped = currentSong;
     currentSong = null;
     stoppedByUser = true;
@@ -711,6 +840,7 @@
     setButtons();
     setNowState("SKIPPED", "bad");
     notify("err", "Video unavailable (error " + (code === undefined ? "?" : code) + "). Skipping.");
+    if (!broken.id) return;
     apiPlayer("finish", { requestId: broken.id, status: "skipped", reason: "youtube_error_" + (code === undefined ? "unknown" : code) }, function () {
       claim(false);
     });
@@ -804,6 +934,8 @@
           if (rounded !== volume) setVolume(rounded, true);
         }
       }
+      applySync(res.data ? res.data.sync : null);
+      adoptSync(res.data ? res.data.sync : null);
       maybeAutoPlay();
     });
   }
@@ -814,6 +946,9 @@
       var name = command.command;
       var payload = command.payload || {};
 
+      // The server acks per device; this stops a repeated reply from running twice.
+      if (!rememberCommand(command.id)) continue;
+
       if (name === "emergency_stop") {
         emergencyHeld = true;
         stopPlayback("emergency_stop");
@@ -823,7 +958,11 @@
         emergencyHeld = false;
         notify("ok", "Studio resumed playback.");
         stoppedByUser = false;
-        claim(true);
+        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId) {
+          adoptSync(lastSyncSnapshot);
+        } else {
+          claim(true);
+        }
       } else if (name === "pause") {
         if (ytPlayer && ytReady) {
           try {
@@ -1213,6 +1352,7 @@
 
   function boot() {
     bindEvents();
+    loadSeenCommands();
 
     deviceId = storeGet(DEVICE_KEY) || "";
     if (!deviceId) {
