@@ -27,6 +27,14 @@ const playersRefresh = document.querySelector("#players-refresh");
 const tokenForm = document.querySelector("#token-form");
 const tokenLabel = document.querySelector("#token-label");
 const tokenStatus = document.querySelector("#token-status");
+const deviceBulk = document.querySelector("#device-bulk");
+const deviceBulkInfo = document.querySelector("#device-bulk-info");
+const deviceBulkActions = document.querySelector("#device-bulk-actions");
+const deviceSelectAll = document.querySelector("#device-select-all");
+const tokenBulk = document.querySelector("#token-bulk");
+const tokenBulkInfo = document.querySelector("#token-bulk-info");
+const tokenBulkActions = document.querySelector("#token-bulk-actions");
+const tokenSelectAll = document.querySelector("#token-select-all");
 
 const DASH_PAGE_SIZE = 8;
 let dashQueueItems = [];
@@ -362,10 +370,32 @@ function renderDashQueue() {
 /* --------------------------------------------------- players & tokens */
 
 let playersBusy = false;
+let deviceData = [];
+let tokenData = [];
+const selectedDevices = new Set();
+const selectedTokens = new Set();
+
+function pruneSelection(set, rows) {
+  const ids = new Set(rows.map((row) => row.id));
+  for (const id of [...set]) if (!ids.has(id)) set.delete(id);
+}
+
+function syncBulkBar(set, rows, bar, info, selectAll) {
+  bar.hidden = set.size === 0;
+  if (set.size) info.textContent = `${set.size} of ${rows.length} selected`;
+  selectAll.checked = rows.length > 0 && set.size === rows.length;
+  selectAll.indeterminate = set.size > 0 && set.size < rows.length;
+  selectAll.disabled = rows.length === 0;
+}
 
 function renderPlayers(data) {
-  const devices = data.devices || [];
-  const tokens = data.tokens || [];
+  deviceData = data.devices || [];
+  tokenData = data.tokens || [];
+  pruneSelection(selectedDevices, deviceData);
+  pruneSelection(selectedTokens, tokenData);
+
+  const devices = deviceData;
+  const tokens = tokenData;
   const online = devices.filter((device) => device.online).length;
   const enabled = devices.filter((device) => device.enabled).length;
   playersOnline.textContent = `${online} online · ${enabled}/${devices.length} enabled`;
@@ -375,6 +405,7 @@ function renderPlayers(data) {
         .map(
           (device) => `
       <article class="list-item" style="align-items:center;gap:8px" data-device="${escapeHtml(device.id)}">
+        <input class="row-check" type="checkbox" data-device-check ${selectedDevices.has(device.id) ? "checked" : ""} aria-label="Select ${escapeHtml(device.name || "device")}">
         <span class="grow">
           <strong style="font-size:13.5px">${escapeHtml(device.name || "Radio Player")}</strong>
           <span class="muted tiny">${escapeHtml(device.id.slice(0, 8))} · ${escapeHtml(device.tokenLabel || "Default token")} · ${escapeHtml(device.state || "offline")}${device.lastSeenAt ? ` · seen ${escapeHtml(dateTimeOf(device.lastSeenAt))}` : ""}</span>
@@ -398,6 +429,7 @@ function renderPlayers(data) {
     .map(
       (token) => `
     <article class="list-item" style="align-items:center;gap:8px" data-token="${escapeHtml(token.id)}">
+      <input class="row-check" type="checkbox" data-token-check ${selectedTokens.has(token.id) ? "checked" : ""} aria-label="Select ${escapeHtml(token.label)}">
       <span class="grow">
         <strong style="font-size:13.5px">${escapeHtml(token.label)}</strong>
         <span class="muted tiny mono" style="word-break:break-all">${escapeHtml(token.token)}</span>
@@ -408,11 +440,16 @@ function renderPlayers(data) {
     )
     .join("");
   tokenList.innerHTML = defaultRow + customRows;
+  syncBulkBar(selectedDevices, devices, deviceBulk, deviceBulkInfo, deviceSelectAll);
+  syncBulkBar(selectedTokens, tokens, tokenBulk, tokenBulkInfo, tokenSelectAll);
 }
+
+let lastDefaultToken = null;
 
 async function loadPlayers() {
   try {
     const data = await session.request("/api/admin/players");
+    lastDefaultToken = data.defaultToken || null;
     renderPlayers(data);
   } catch (error) {
     if (error.status !== 401) {
@@ -607,6 +644,76 @@ if (session) {
 
 playersRefresh.addEventListener("click", () => void loadPlayers());
 
+deviceList.addEventListener("change", (event) => {
+  const box = event.target.closest("[data-device-check]");
+  if (!box) return;
+  const row = box.closest("[data-device]");
+  if (!row) return;
+  if (box.checked) selectedDevices.add(row.dataset.device);
+  else selectedDevices.delete(row.dataset.device);
+  syncBulkBar(selectedDevices, deviceData, deviceBulk, deviceBulkInfo, deviceSelectAll);
+});
+
+deviceSelectAll.addEventListener("change", () => {
+  if (deviceSelectAll.checked) deviceData.forEach((device) => selectedDevices.add(device.id));
+  else selectedDevices.clear();
+  renderPlayers({ devices: deviceData, tokens: tokenData, defaultToken: lastDefaultToken || { label: "Default token" } });
+});
+
+tokenList.addEventListener("change", (event) => {
+  const box = event.target.closest("[data-token-check]");
+  if (!box) return;
+  const row = box.closest("[data-token]");
+  if (!row) return;
+  if (box.checked) selectedTokens.add(row.dataset.token);
+  else selectedTokens.delete(row.dataset.token);
+  syncBulkBar(selectedTokens, tokenData, tokenBulk, tokenBulkInfo, tokenSelectAll);
+});
+
+tokenSelectAll.addEventListener("change", () => {
+  if (tokenSelectAll.checked) tokenData.forEach((token) => selectedTokens.add(token.id));
+  else selectedTokens.clear();
+  renderPlayers({ devices: deviceData, tokens: tokenData, defaultToken: lastDefaultToken || { label: "Default token" } });
+});
+
+async function runBulk(kind, action) {
+  if (playersBusy) return;
+  const set = kind === "device" ? selectedDevices : selectedTokens;
+  const ids = [...set];
+  if (!ids.length) return;
+  const label = kind === "device" ? "device" : "token";
+  if (action === "delete") {
+    const ok = await confirmDialog({
+      title: `Delete selected ${label}s`,
+      message: `Delete ${ids.length} ${label}${ids.length === 1 ? "" : "s"}? This cannot be undone.`,
+      confirmLabel: "Delete",
+    });
+    if (!ok) return;
+  }
+  playersBusy = true;
+  try {
+    const result = await session.request("/api/admin/players/bulk", { method: "POST", body: { kind, action, ids } });
+    const verb = action === "enable" ? "enabled" : action === "disable" ? "disabled" : "deleted";
+    toast(`${result.changed || ids.length} ${label}${ids.length === 1 ? "" : "s"} ${verb}.`);
+    set.clear();
+    await loadPlayers();
+    void load();
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    playersBusy = false;
+  }
+}
+
+deviceBulkActions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-device-bulk]");
+  if (button) void runBulk("device", button.dataset.deviceBulk);
+});
+tokenBulkActions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-token-bulk]");
+  if (button) void runBulk("token", button.dataset.tokenBulk);
+});
+
 deviceList.addEventListener("change", async (event) => {
   const box = event.target.closest("[data-device-toggle]");
   if (!box || playersBusy) return;
@@ -660,6 +767,7 @@ tokenList.addEventListener("click", async (event) => {
   playersBusy = true;
   try {
     await session.request("/api/admin/players/tokens", { method: "DELETE", body: { id: row.dataset.token } });
+    selectedTokens.delete(row.dataset.token);
     toast("Player token deleted.");
     await loadPlayers();
   } catch (error) {

@@ -81,9 +81,55 @@
   var pendingSync = null;
   var lastSyncSnapshot = null;
   var pendingPauseAfterLoad = false;
+  var lastStartAt = 0;
   var disabledByAdmin = false;
   var followingFor = null;
   var lastFollowAt = 0;
+  /* A song that just ended or was stopped must not be restarted by a stale sync
+     reply. Keyed by request id / video id with the sync stamp seen at that time. */
+  var endedSongs = {};
+
+  function rememberEnded(song) {
+    if (!song) return;
+    var stamp = lastSyncSnapshot ? lastSyncSnapshot.updatedAt || null : null;
+    var now = nowMs();
+    var keys = [song.id, song.video_id];
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i]) endedSongs[keys[i]] = { at: now, updatedAt: stamp };
+    }
+    var count = 0;
+    for (var key in endedSongs) {
+      if (!Object.prototype.hasOwnProperty.call(endedSongs, key)) continue;
+      count++;
+      if (now - endedSongs[key].at > 120000) delete endedSongs[key];
+    }
+    if (count > 20) {
+      for (var k in endedSongs) {
+        if (Object.prototype.hasOwnProperty.call(endedSongs, k) && now - endedSongs[k].at > 60000) delete endedSongs[k];
+      }
+    }
+  }
+
+  function clearEnded(song) {
+    if (!song) return;
+    if (song.id) delete endedSongs[song.id];
+    if (song.video_id) delete endedSongs[song.video_id];
+  }
+
+  /** True when this sync snapshot describes a song this device already finished. */
+  function syncBlockedAsEnded(sync) {
+    if (!sync) return false;
+    var entry = endedSongs[sync.requestId] || endedSongs[sync.videoId];
+    if (!entry) return false;
+    if (nowMs() - entry.at > 60000) {
+      delete endedSongs[sync.requestId];
+      delete endedSongs[sync.videoId];
+      return false;
+    }
+    if (nowMs() - entry.at < 8000) return true;
+    if (entry.updatedAt && sync.updatedAt && sync.updatedAt > entry.updatedAt) return false;
+    return true;
+  }
   var seenCommands = {};
   var seenOrder = [];
   var SEEN_KEY = "school-radio-seen-commands-p2";
@@ -605,6 +651,8 @@
   function followSync(sync) {
     if (!sync || !sync.videoId) return;
     if (sync.state !== "playing" && sync.state !== "paused") return;
+    if (stoppedByUser || disabledByAdmin || emergencyHeld) return;
+    if (syncBlockedAsEnded(sync)) return;
     if (currentSong && syncMatches(sync)) return;
     var key = sync.requestId || sync.videoId;
     if (followingFor === key && nowMs() - lastFollowAt < 5000) return;
@@ -638,6 +686,7 @@
   /** Aligns once at the start, then only corrects drift above the tolerance. */
   function applySync(sync) {
     if (!sync) return;
+    if (syncBlockedAsEnded(sync) && !syncMatches(sync)) return;
     lastSyncSnapshot = sync;
     if (!syncMatches(sync)) {
       followSync(sync);
@@ -713,10 +762,12 @@
 
   function playSong(song, sync) {
     currentSong = song;
+    lastStartAt = nowMs();
     stoppedByUser = false;
     autoStopped = false;
     sessionBound = false;
     sessionKey = null;
+    clearEnded(song);
     syncAppliedFor = null;
     pendingPauseAfterLoad = false;
     var startSeconds = sync && Number(sync.targetPosition) > 1.5 ? Number(sync.targetPosition) : 0;
@@ -755,9 +806,10 @@
 
   /** A player that connects while a song is on air joins it where it is. */
   function adoptSync(sync) {
-    if (!sync || currentSong || stoppedByUser || disabledByAdmin) return;
+    if (!sync || currentSong || stoppedByUser || disabledByAdmin || emergencyHeld) return;
     if (!sync.videoId) return;
     if (sync.state !== "playing" && sync.state !== "paused") return;
+    if (syncBlockedAsEnded(sync)) return;
     notify("ok", "Following the broadcast already on air.");
     playSong(
       {
@@ -882,6 +934,7 @@
     queuedVideoId = null;
     pendingSync = null;
     var stopped = currentSong;
+    rememberEnded(stopped);
     currentSong = null;
     stoppedByUser = true;
     if (reason === "session_ended") autoStopped = true;
@@ -908,6 +961,7 @@
   function onEnded() {
     var ended = currentSong;
     clearWatchdog();
+    rememberEnded(ended);
     currentSong = null;
     renderNow();
     setButtons();
@@ -932,6 +986,7 @@
       notify("warn", "The video player reported an error with no song loaded.");
       return;
     }
+    rememberEnded(broken);
     currentSong = null;
     renderNow();
     setButtons();
@@ -1061,7 +1116,7 @@
         emergencyHeld = false;
         notify("ok", "Studio resumed playback.");
         stoppedByUser = false;
-        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId) {
+        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
           adoptSync(lastSyncSnapshot);
         } else {
           claim(true);
@@ -1084,7 +1139,7 @@
             /* ignore */
           }
           setNowState("PLAYING", "live");
-        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
           adoptSync(lastSyncSnapshot);
         } else {
           claim(true);
@@ -1112,6 +1167,7 @@
           setButtons();
           setNowState("WAITING", "");
         } else {
+          rememberEnded(currentSong);
           if (currentSong && currentSong.id) {
             apiPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" }, function () {
               /* ignore */
@@ -1125,13 +1181,26 @@
       } else if (name === "play") {
         var videoId = typeof payload.videoId === "string" ? payload.videoId : "";
         if (/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-          playSong({
-            id: null,
-            video_id: videoId,
-            title: typeof payload.title === "string" && payload.title ? payload.title : "Studio playback",
-            channel_name: typeof payload.channelName === "string" ? payload.channelName : "YouTube",
-            requester_name: "Studio"
-          });
+          // The same video may already be running because this device adopted the
+          // shared timeline a moment before the play command arrived.
+          if (currentSong && currentSong.video_id === videoId && nowMs() - lastStartAt < 10000) {
+            if (ytPlayer && ytReady) {
+              try {
+                ytPlayer.playVideo();
+              } catch (e) {
+                /* ignore */
+              }
+            }
+            setNowState("PLAYING", "live");
+          } else {
+            playSong({
+              id: null,
+              video_id: videoId,
+              title: typeof payload.title === "string" && payload.title ? payload.title : "Studio playback",
+              channel_name: typeof payload.channelName === "string" ? payload.channelName : "YouTube",
+              requester_name: "Studio"
+            });
+          }
         } else {
           stoppedByUser = false;
           if (ytPlayer && ytReady && currentSong) {
@@ -1141,7 +1210,7 @@
               /* ignore */
             }
             setNowState("PLAYING", "live");
-          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
             adoptSync(lastSyncSnapshot);
           } else {
             claim(true);

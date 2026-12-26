@@ -55,10 +55,51 @@ let syncAppliedFor = null;
 let pendingSync = null;
 let lastSyncSnapshot = null;
 let pendingPauseAfterLoad = false;
+let lastStartAt = 0;
 let disabledByAdmin = false;
 let followingFor = null;
 let lastFollowAt = 0;
 const seenCommands = new Set();
+
+/* A song that just ended or was stopped must not be restarted by a stale sync
+   reply. Keyed by request id / video id with the sync stamp seen at that moment. */
+const endedSongs = new Map();
+
+function rememberEnded(song) {
+  if (!song) return;
+  const stamp = lastSyncSnapshot ? lastSyncSnapshot.updatedAt || null : null;
+  const now = Date.now();
+  for (const key of [song.id, song.video_id]) {
+    if (key) endedSongs.set(key, { at: now, updatedAt: stamp });
+  }
+  if (endedSongs.size > 20) {
+    for (const [key, value] of endedSongs) if (now - value.at > 120000) endedSongs.delete(key);
+  }
+}
+
+function clearEnded(song) {
+  if (!song) return;
+  if (song.id) endedSongs.delete(song.id);
+  if (song.video_id) endedSongs.delete(song.video_id);
+}
+
+/** True when this sync snapshot describes a song this device already finished. */
+function syncBlockedAsEnded(sync) {
+  if (!sync) return false;
+  const key = sync.requestId || sync.videoId;
+  const entry = endedSongs.get(sync.requestId) || endedSongs.get(sync.videoId);
+  if (!entry) return false;
+  if (Date.now() - entry.at > 60000) {
+    endedSongs.delete(sync.requestId);
+    endedSongs.delete(sync.videoId);
+    return false;
+  }
+  // Give a short grace period so an in-flight heartbeat cannot restart the song.
+  if (Date.now() - entry.at < 8000) return true;
+  // A newer sync stamp means the same song was deliberately started again.
+  if (entry.updatedAt && sync.updatedAt && sync.updatedAt > entry.updatedAt) return false;
+  return true;
+}
 
 /** Matches a snapshot against a video id without needing the loaded song. */
 function syncMatchesVideo(sync, videoId) {
@@ -188,6 +229,9 @@ function syncMatches(sync) {
 function followSync(sync) {
   if (!sync || !sync.videoId) return;
   if (sync.state !== "playing" && sync.state !== "paused") return;
+  if (stoppedByUser || disabledByAdmin) return;
+  if (lastStateText.toLowerCase().indexOf("emergency") !== -1) return;
+  if (syncBlockedAsEnded(sync)) return;
   if (currentSong && syncMatches(sync)) return;
   const key = sync.requestId || sync.videoId;
   if (followingFor === key && Date.now() - lastFollowAt < 5000) return;
@@ -222,6 +266,7 @@ function followSync(sync) {
 /** Aligns once when the song starts, then only corrects real drift. */
 function applySync(sync) {
   if (!sync) return;
+  if (syncBlockedAsEnded(sync) && !syncMatches(sync)) return;
   lastSyncSnapshot = sync;
   if (!syncMatches(sync)) {
     followSync(sync);
@@ -259,6 +304,8 @@ function adoptSync(sync) {
   if (!sync || currentSong || stoppedByUser || disabledByAdmin) return;
   if (!sync.videoId) return;
   if (sync.state !== "playing" && sync.state !== "paused") return;
+  if (lastStateText.toLowerCase().indexOf("emergency") !== -1) return;
+  if (syncBlockedAsEnded(sync)) return;
   console.info("[player] adopting the running broadcast");
   startVideo(
     {
@@ -447,6 +494,7 @@ async function handleEnded() {
   const ended = currentSong;
   clearTimeout(loadWatchdog);
   loadWatchdog = null;
+  rememberEnded(ended);
   currentSong = null;
   renderSong();
   if (!ended || ended.test || !ended.id) {
@@ -499,6 +547,7 @@ async function handleVideoError(code) {
     return;
   }
 
+  rememberEnded(broken);
   currentSong = null;
   renderSong();
   setState(`Unavailable video${code ? ` (error ${code})` : ""} — skipping`);
@@ -521,6 +570,8 @@ function startVideo(song, sync) {
   sessionBound = Boolean(scheduleState && scheduleState.active);
   sessionKey = scheduleState && scheduleState.active ? sessionIdentity(scheduleState.active) : null;
   currentSong = song;
+  lastStartAt = Date.now();
+  clearEnded(song);
   syncAppliedFor = null;
   pendingSync = null;
   pendingPauseAfterLoad = false;
@@ -585,6 +636,7 @@ async function stopPlayback(reason, { record = true, markStopped = true } = {}) 
     autoStoppedForSession = true;
   }
   const stopped = currentSong;
+  rememberEnded(stopped);
   currentSong = null;
 
   if (ytPlayer && ytReady) {
@@ -705,7 +757,7 @@ async function heartbeat() {
       } else if (command.command === "emergency_resume") {
         setState("Ready — emergency stop unlocked");
         // Resume the broadcast that was interrupted, not the next queue song.
-        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId) {
+        if (lastSyncSnapshot && lastSyncSnapshot.state === "playing" && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
           stoppedByUser = false;
           adoptSync(lastSyncSnapshot);
         } else {
@@ -719,7 +771,7 @@ async function heartbeat() {
         if (ytPlayer && ytReady && currentSong) {
           ytPlayer.playVideo();
           setState("Playing");
-        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
           adoptSync(lastSyncSnapshot);
         } else {
           await nextSong(true);
@@ -747,6 +799,7 @@ async function heartbeat() {
           renderSong();
           setState("Waiting for the next song");
         } else {
+          rememberEnded(currentSong);
           if (currentSong && !currentSong.test && currentSong.id) {
             try {
               await callPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" });
@@ -762,21 +815,33 @@ async function heartbeat() {
         const videoId = typeof payload.videoId === "string" ? payload.videoId : "";
         if (/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
           const isTest = payload.test === true;
-          startVideo({
-            id: null,
-            video_id: videoId,
-            title: typeof payload.title === "string" && payload.title ? payload.title : isTest ? "Test video" : "Studio replay",
-            channel_name: typeof payload.channelName === "string" ? payload.channelName : "YouTube",
-            requester_name: isTest ? "Studio test" : "Studio replay",
-            test: isTest,
-            previous: payload.previous === true,
-          });
+          // The same video may already be running because this device adopted the
+          // shared timeline a moment before the play command arrived.
+          if (currentSong && currentSong.video_id === videoId && Date.now() - lastStartAt < 10000) {
+            if (ytPlayer && ytReady) {
+              try {
+                ytPlayer.playVideo();
+              } catch {
+                /* ignore */
+              }
+            }
+          } else {
+            startVideo({
+              id: null,
+              video_id: videoId,
+              title: typeof payload.title === "string" && payload.title ? payload.title : isTest ? "Test video" : "Studio replay",
+              channel_name: typeof payload.channelName === "string" ? payload.channelName : "YouTube",
+              requester_name: isTest ? "Studio test" : "Studio replay",
+              test: isTest,
+              previous: payload.previous === true,
+            });
+          }
         } else {
           stoppedByUser = false;
           if (ytPlayer && ytReady && currentSong) {
             ytPlayer.playVideo();
             setState("Playing");
-          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId && !syncBlockedAsEnded(lastSyncSnapshot)) {
             adoptSync(lastSyncSnapshot);
           } else {
             await nextSong(true);

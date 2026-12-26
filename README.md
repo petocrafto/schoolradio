@@ -198,6 +198,12 @@ The dashboard card **Devices & tokens** (backed by `system_settings.player_token
 - switch a **token** off/on — all players using it are rejected until re-enabled;
 - delete a token — devices using it can no longer connect.
 
+Both lists have a checkbox per row, **Select all**, and a bulk bar to enable,
+disable or delete several devices/tokens at once (`POST /api/admin/players/bulk`).
+A single online player never restarts a song it just finished: the shared
+timeline is marked `cleared` on finish/stop, and each player also remembers the
+song it ended, so stale heartbeats or sync replies cannot replay it.
+
 The default `PLAYER_DEVICE_TOKEN` from the environment is always active and cannot
 be deleted. Devices and tokens are persisted in the database, so the switches
 survive page reloads and server restarts. Re-enabling a device or token makes the

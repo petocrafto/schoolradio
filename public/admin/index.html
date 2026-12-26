@@ -59,9 +59,27 @@
           <p class="help" style="margin-top:-6px">Each player device uses its own token. Switch a device off to stop it from receiving commands, claiming songs or writing sync. The default token from the server environment stays active.</p>
 
           <div class="tiny muted" style="margin:12px 0 6px">Connected devices</div>
+          <div class="bulk-bar" id="device-bulk" hidden>
+            <span class="bulk-info" id="device-bulk-info">0 selected</span>
+            <span class="row wrap" style="gap:6px" id="device-bulk-actions">
+              <button class="btn btn-sm" data-device-bulk="enable" type="button">Enable selected</button>
+              <button class="btn btn-secondary btn-sm" data-device-bulk="disable" type="button">Disable selected</button>
+              <button class="btn btn-ghost btn-sm" data-device-bulk="delete" type="button">Delete selected</button>
+            </span>
+          </div>
+          <label class="select-all"><input type="checkbox" id="device-select-all"> Select all devices</label>
           <div id="device-list" class="stack"><div class="skeleton" style="height:52px"></div></div>
 
           <div class="tiny muted" style="margin:16px 0 6px">Player tokens</div>
+          <div class="bulk-bar" id="token-bulk" hidden>
+            <span class="bulk-info" id="token-bulk-info">0 selected</span>
+            <span class="row wrap" style="gap:6px" id="token-bulk-actions">
+              <button class="btn btn-sm" data-token-bulk="enable" type="button">Enable selected</button>
+              <button class="btn btn-secondary btn-sm" data-token-bulk="disable" type="button">Disable selected</button>
+              <button class="btn btn-ghost btn-sm" data-token-bulk="delete" type="button">Delete selected</button>
+            </span>
+          </div>
+          <label class="select-all"><input type="checkbox" id="token-select-all"> Select all tokens</label>
           <div id="token-list" class="stack"><div class="skeleton" style="height:52px"></div></div>
 
           <form id="token-form" class="row wrap" style="gap:8px;margin-top:12px">
