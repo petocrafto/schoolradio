@@ -186,6 +186,31 @@ them as separate devices while sharing one token.
   8 seconds, and small drift waits 20 seconds. Pause/resume update the timeline
   immediately, so both devices stop and start together.
 
+### Device & token management
+
+The dashboard card **Devices & tokens** (backed by `system_settings.player_tokens`,
+`disabled_devices` and `device_tokens`, so no migration is needed) lets the studio:
+
+- give each player its own token: **Add token** creates a random token with a
+  label, shown once in the card and copied to that player page;
+- switch a **device** off/on — a disabled device gets `403` on every heartbeat
+  and claim, stops playing and releases any song or sync ownership it held;
+- switch a **token** off/on — all players using it are rejected until re-enabled;
+- delete a token — devices using it can no longer connect.
+
+The default `PLAYER_DEVICE_TOKEN` from the environment is always active and cannot
+be deleted. Devices and tokens are persisted in the database, so the switches
+survive page reloads and server restarts. Re-enabling a device or token makes the
+player recover on its own on the next heartbeat.
+
+Command semantics with several players:
+
+- `pause`, `resume`, `stop`, `volume` and `emergency_*` go to every active device.
+- `next` is acted on by one active device only (the sync leader, or the
+  lowest-id active device when idle); the others stop and follow the new sync.
+- `play` without a video resumes the current song if one is loaded, otherwise
+  adopts the running broadcast, and only claims the next queue song when idle.
+
 ### Player 2 compatibility baseline
 
 `/player2` deliberately avoids anything that older Chromium/Firefox builds on

@@ -51,6 +51,26 @@
           </div>
         </section>
 
+        <section class="card" id="players-card">
+          <div class="card-title">
+            <div><span class="eyebrow" style="margin:0">Players</span><h2 style="font-size:19px;margin:2px 0 0">Devices &amp; tokens</h2></div>
+            <div class="row" style="gap:8px"><span class="badge" id="players-online">—</span><button class="btn btn-ghost btn-sm" id="players-refresh" type="button">Refresh</button></div>
+          </div>
+          <p class="help" style="margin-top:-6px">Each player device uses its own token. Switch a device off to stop it from receiving commands, claiming songs or writing sync. The default token from the server environment stays active.</p>
+
+          <div class="tiny muted" style="margin:12px 0 6px">Connected devices</div>
+          <div id="device-list" class="stack"><div class="skeleton" style="height:52px"></div></div>
+
+          <div class="tiny muted" style="margin:16px 0 6px">Player tokens</div>
+          <div id="token-list" class="stack"><div class="skeleton" style="height:52px"></div></div>
+
+          <form id="token-form" class="row wrap" style="gap:8px;margin-top:12px">
+            <input id="token-label" maxlength="60" placeholder="New device label, e.g. Player Lobby" aria-label="New device label" style="flex:1;min-width:200px">
+            <button class="btn btn-sm" id="token-add" type="submit">Add token</button>
+          </form>
+          <div id="token-status" class="muted tiny" style="margin-top:8px" role="status" aria-live="polite"></div>
+        </section>
+
         <section class="card">
           <div class="card-title">
             <div><span class="eyebrow" style="margin:0">On air</span><h2 style="font-size:19px;margin:2px 0 0">Now playing &amp; recently played</h2></div>

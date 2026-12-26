@@ -80,6 +80,10 @@
   var syncAppliedFor = null;
   var pendingSync = null;
   var lastSyncSnapshot = null;
+  var pendingPauseAfterLoad = false;
+  var disabledByAdmin = false;
+  var followingFor = null;
+  var lastFollowAt = 0;
   var seenCommands = {};
   var seenOrder = [];
   var SEEN_KEY = "school-radio-seen-commands-p2";
@@ -544,6 +548,17 @@
           }
           if (event.data === window.YT.PlayerState.PLAYING) {
             clearWatchdog();
+            if (!currentSong) return;
+            if (pendingPauseAfterLoad) {
+              pendingPauseAfterLoad = false;
+              try {
+                ytPlayer.pauseVideo();
+              } catch (e) {
+                /* ignore */
+              }
+              setNowState("PAUSED", "warn");
+              return;
+            }
             setNowState("PLAYING", "live");
           }
         },
@@ -586,11 +601,48 @@
     return false;
   }
 
+  /** Switches to whatever the shared timeline is playing when it moved on. */
+  function followSync(sync) {
+    if (!sync || !sync.videoId) return;
+    if (sync.state !== "playing" && sync.state !== "paused") return;
+    if (currentSong && syncMatches(sync)) return;
+    var key = sync.requestId || sync.videoId;
+    if (followingFor === key && nowMs() - lastFollowAt < 5000) return;
+    followingFor = key;
+    lastFollowAt = nowMs();
+    clearWatchdog();
+    queuedVideoId = null;
+    pendingSync = null;
+    if (ytPlayer && ytReady) {
+      try {
+        ytPlayer.pauseVideo();
+        ytPlayer.stopVideo();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    stoppedByUser = false;
+    playSong(
+      {
+        id: sync.requestId || null,
+        video_id: sync.videoId,
+        title: sync.title || "Studio playback",
+        channel_name: sync.channelName || "YouTube",
+        requester_name: "Studio"
+      },
+      sync
+    );
+    if (sync.state === "paused") pendingPauseAfterLoad = true;
+  }
+
   /** Aligns once at the start, then only corrects drift above the tolerance. */
   function applySync(sync) {
     if (!sync) return;
     lastSyncSnapshot = sync;
-    if (!syncMatches(sync)) return;
+    if (!syncMatches(sync)) {
+      followSync(sync);
+      return;
+    }
     if (!ytPlayer || !ytReady) return;
     var position;
     try {
@@ -666,6 +718,7 @@
     sessionBound = false;
     sessionKey = null;
     syncAppliedFor = null;
+    pendingPauseAfterLoad = false;
     var startSeconds = sync && Number(sync.targetPosition) > 1.5 ? Number(sync.targetPosition) : 0;
 
     if (lastScheduleAt > 0) {
@@ -702,8 +755,9 @@
 
   /** A player that connects while a song is on air joins it where it is. */
   function adoptSync(sync) {
-    if (!sync || currentSong || stoppedByUser) return;
-    if (!sync.videoId || sync.state !== "playing") return;
+    if (!sync || currentSong || stoppedByUser || disabledByAdmin) return;
+    if (!sync.videoId) return;
+    if (sync.state !== "playing" && sync.state !== "paused") return;
     notify("ok", "Following the broadcast already on air.");
     playSong(
       {
@@ -715,6 +769,38 @@
       },
       sync
     );
+    if (sync.state === "paused") pendingPauseAfterLoad = true;
+  }
+
+  /** A device switched off in the dashboard stops playing but keeps its timer
+      so it resumes by itself when the admin switches it back on. */
+  function markDisabledByAdmin(disabled) {
+    if (disabled === disabledByAdmin) return;
+    disabledByAdmin = disabled;
+    if (disabled) {
+      clearWatchdog();
+      queuedVideoId = null;
+      pendingSync = null;
+      if (ytPlayer && ytReady) {
+        try {
+          ytPlayer.pauseVideo();
+          ytPlayer.stopVideo();
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      currentSong = null;
+      stoppedByUser = true;
+      renderNow();
+      setButtons();
+      setNowState("DISABLED", "bad");
+      setText("dev-heartbeat", "Disabled by admin");
+      notice("err", "This player device is disabled by the admin. Re-enable it in the studio dashboard.");
+    } else {
+      stoppedByUser = false;
+      notice("ok", "Player device re-enabled by the admin.");
+      setNowState("IDLE", "");
+    }
   }
 
   function claim(force) {
@@ -738,6 +824,10 @@
       }
       if (res.status === 401) {
         onAuthFailure();
+        return;
+      }
+      if (res.status === 403) {
+        markDisabledByAdmin(true);
         return;
       }
       if (res.status !== 200 || !res.data) {
@@ -809,8 +899,8 @@
     setButtons();
     setNowState(reason === "session_ended" ? "PROGRAMME ENDED" : "STOPPED", "");
 
-    if (!stopped || !stopped.id) return;
-    apiPlayer("finish", { requestId: stopped.id, status: "skipped", reason: reason }, function () {
+    if (!stopped || (!stopped.id && !stopped.video_id)) return;
+    apiPlayer("finish", { requestId: stopped.id || null, status: "skipped", reason: reason }, function () {
       /* result is informational only */
     });
   }
@@ -822,7 +912,14 @@
     renderNow();
     setButtons();
     setNowState("FINISHED", "");
-    if (!ended || !ended.id) return;
+    if (!ended || !ended.id) {
+      if (ended && ended.video_id) {
+        apiPlayer("finish", { requestId: null, status: "played", reason: "" }, function () {
+          /* clear studio timeline */
+        });
+      }
+      return;
+    }
     apiPlayer("finish", { requestId: ended.id, status: "played", reason: "" }, function () {
       claim(false);
     });
@@ -913,6 +1010,11 @@
         onAuthFailure();
         return;
       }
+      if (res.status === 403) {
+        heartbeatFailures = 0;
+        markDisabledByAdmin(true);
+        return;
+      }
       if (res.status !== 200) {
         heartbeatFailures++;
         setText("dev-heartbeat", "Server error " + res.status);
@@ -922,6 +1024,7 @@
 
       heartbeatFailures = 0;
       lastHeartbeatAt = nowMs();
+      if (disabledByAdmin) markDisabledByAdmin(false);
       setText("dev-heartbeat", "OK " + wibClock());
       setText("dev-auth", "Token accepted");
       if (initial) onConnected();
@@ -973,6 +1076,7 @@
         }
         setNowState("PAUSED", "warn");
       } else if (name === "resume") {
+        stoppedByUser = false;
         if (ytPlayer && ytReady && currentSong) {
           try {
             ytPlayer.playVideo();
@@ -980,23 +1084,44 @@
             /* ignore */
           }
           setNowState("PLAYING", "live");
+        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+          adoptSync(lastSyncSnapshot);
         } else {
-          stoppedByUser = false;
           claim(true);
         }
       } else if (name === "stop") {
         stopPlayback("stopped_by_admin");
         notify("warn", "Studio stopped playback.");
       } else if (name === "next") {
-        if (currentSong && currentSong.id) {
-          apiPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" }, function () {
-            /* ignore */
-          });
+        if (payload.lead === false) {
+          // Another active player owns the queue; stop here and follow its sync.
+          clearWatchdog();
+          queuedVideoId = null;
+          pendingSync = null;
+          if (ytPlayer && ytReady) {
+            try {
+              ytPlayer.pauseVideo();
+              ytPlayer.stopVideo();
+            } catch (e) {
+              /* ignore */
+            }
+          }
+          currentSong = null;
+          lastClaimAt = nowMs();
+          renderNow();
+          setButtons();
+          setNowState("WAITING", "");
+        } else {
+          if (currentSong && currentSong.id) {
+            apiPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" }, function () {
+              /* ignore */
+            });
+          }
+          currentSong = null;
+          renderNow();
+          stoppedByUser = false;
+          claim(true);
         }
-        currentSong = null;
-        renderNow();
-        stoppedByUser = false;
-        claim(true);
       } else if (name === "play") {
         var videoId = typeof payload.videoId === "string" ? payload.videoId : "";
         if (/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
@@ -1009,7 +1134,18 @@
           });
         } else {
           stoppedByUser = false;
-          claim(true);
+          if (ytPlayer && ytReady && currentSong) {
+            try {
+              ytPlayer.playVideo();
+            } catch (e) {
+              /* ignore */
+            }
+            setNowState("PLAYING", "live");
+          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+            adoptSync(lastSyncSnapshot);
+          } else {
+            claim(true);
+          }
         }
       } else if (name === "volume") {
         var value = Number(payload.volume);

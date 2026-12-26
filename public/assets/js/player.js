@@ -54,6 +54,10 @@ let lastSyncSeek = 0;
 let syncAppliedFor = null;
 let pendingSync = null;
 let lastSyncSnapshot = null;
+let pendingPauseAfterLoad = false;
+let disabledByAdmin = false;
+let followingFor = null;
+let lastFollowAt = 0;
 const seenCommands = new Set();
 
 /** Matches a snapshot against a video id without needing the loaded song. */
@@ -180,11 +184,49 @@ function syncMatches(sync) {
   return false;
 }
 
+/** Switches to whatever the shared timeline is playing when it moved on. */
+function followSync(sync) {
+  if (!sync || !sync.videoId) return;
+  if (sync.state !== "playing" && sync.state !== "paused") return;
+  if (currentSong && syncMatches(sync)) return;
+  const key = sync.requestId || sync.videoId;
+  if (followingFor === key && Date.now() - lastFollowAt < 5000) return;
+  followingFor = key;
+  lastFollowAt = Date.now();
+  clearTimeout(loadWatchdog);
+  loadWatchdog = null;
+  pendingVideoId = null;
+  pendingSync = null;
+  if (ytPlayer && ytReady) {
+    try {
+      ytPlayer.pauseVideo();
+      ytPlayer.stopVideo();
+    } catch {
+      /* ignore */
+    }
+  }
+  stoppedByUser = false;
+  startVideo(
+    {
+      id: sync.requestId || null,
+      video_id: sync.videoId,
+      title: sync.title || "Studio playback",
+      channel_name: sync.channelName || "YouTube",
+      requester_name: "Studio",
+    },
+    sync,
+  );
+  if (sync.state === "paused") pendingPauseAfterLoad = true;
+}
+
 /** Aligns once when the song starts, then only corrects real drift. */
 function applySync(sync) {
   if (!sync) return;
   lastSyncSnapshot = sync;
-  if (!syncMatches(sync)) return;
+  if (!syncMatches(sync)) {
+    followSync(sync);
+    return;
+  }
   if (!ytPlayer || !ytReady) return;
   let position;
   try {
@@ -214,8 +256,9 @@ function applySync(sync) {
 /** A player that connects while a song is on air joins it at the current
     position instead of waiting for the next command. */
 function adoptSync(sync) {
-  if (!sync || currentSong || stoppedByUser) return;
-  if (!sync.videoId || sync.state !== "playing") return;
+  if (!sync || currentSong || stoppedByUser || disabledByAdmin) return;
+  if (!sync.videoId) return;
+  if (sync.state !== "playing" && sync.state !== "paused") return;
   console.info("[player] adopting the running broadcast");
   startVideo(
     {
@@ -227,6 +270,7 @@ function adoptSync(sync) {
     },
     sync,
   );
+  if (sync.state === "paused") pendingPauseAfterLoad = true;
 }
 
 function renderSong() {
@@ -261,8 +305,47 @@ async function callPlayer(action, body) {
     headers: { "content-type": "application/json", "x-player-token": token },
     body: JSON.stringify(Object.assign({ action: action }, body || {})),
   });
-  if (!response.ok) throw new Error("Player request failed.");
-  return response.json();
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const error = new Error((data && data.error) || "Player request failed.");
+    error.status = response.status;
+    throw error;
+  }
+  return data || {};
+}
+
+/** A device switched off in the dashboard stops playing but keeps its timer so
+    it resumes by itself when the admin switches it back on. */
+function markDisabledByAdmin(disabled) {
+  if (disabled === disabledByAdmin) return;
+  disabledByAdmin = disabled;
+  if (disabled) {
+    clearTimeout(loadWatchdog);
+    loadWatchdog = null;
+    pendingVideoId = null;
+    pendingSync = null;
+    if (ytPlayer && ytReady) {
+      try {
+        ytPlayer.pauseVideo();
+        ytPlayer.stopVideo();
+      } catch {
+        /* ignore */
+      }
+    }
+    currentSong = null;
+    stoppedByUser = true;
+    renderSong();
+    setDeviceState("Disabled by admin", false);
+    setState("Disabled by admin — re-enable this device in the studio");
+  } else {
+    stoppedByUser = false;
+    setDeviceState("Connected · " + clockFormat(new Date()), true);
+  }
 }
 
 /* ------------------------------------------------------------- youtube */
@@ -342,6 +425,16 @@ async function initYouTube() {
           loadWatchdog = null;
           // Ignore stray PLAYING events while nothing is loaded.
           if (!currentSong) return;
+          if (pendingPauseAfterLoad) {
+            pendingPauseAfterLoad = false;
+            try {
+              ytPlayer.pauseVideo();
+            } catch {
+              /* ignore */
+            }
+            setState("Paused");
+            return;
+          }
           setState("Playing");
         }
       },
@@ -358,6 +451,13 @@ async function handleEnded() {
   renderSong();
   if (!ended || ended.test || !ended.id) {
     setState(ended && ended.test ? "Test playback finished" : "Standby — waiting for requests");
+    if (ended && ended.video_id) {
+      try {
+        await callPlayer("finish", { requestId: null, status: "played" });
+      } catch {
+        /* ignore */
+      }
+    }
     return;
   }
   setState("Song finished");
@@ -423,6 +523,7 @@ function startVideo(song, sync) {
   currentSong = song;
   syncAppliedFor = null;
   pendingSync = null;
+  pendingPauseAfterLoad = false;
   const startSeconds = sync && Number(sync.targetPosition) > 1.5 ? Number(sync.targetPosition) : 0;
   renderSong();
   clearTimeout(loadWatchdog);
@@ -500,9 +601,10 @@ async function stopPlayback(reason, { record = true, markStopped = true } = {}) 
   lastClaimReason = reason === "session_ended" ? "session_ended" : "stopped";
   renderSong();
   setState(reason === "session_ended" ? "Programme ended" : "Stopped");
-  if (!record || !stopped || stopped.test || !stopped.id) return;
+  if (!record || !stopped || stopped.test) return;
+  if (!stopped.id && !stopped.video_id) return;
   try {
-    await callPlayer("finish", { requestId: stopped.id, status: "skipped", reason });
+    await callPlayer("finish", { requestId: stopped.id || null, status: "skipped", reason });
   } catch (error) {
     console.warn("[player] could not record stop:", error.message);
   }
@@ -526,6 +628,16 @@ async function nextSong(force = false) {
     if (data.reason === "joined") console.info("[player] joined the running broadcast");
     startVideo(data.item, data.sync);
   } catch (error) {
+    if (error && error.status === 403) {
+      markDisabledByAdmin(true);
+      return;
+    }
+    if (error && error.status === 401) {
+      stopTimers();
+      setDeviceState("Token rejected", false);
+      setState("Token rejected — copy the token again from the studio");
+      return;
+    }
     setState("Reconnecting…");
   } finally {
     busy = false;
@@ -576,6 +688,7 @@ async function heartbeat() {
       previous: currentSong ? Boolean(currentSong.previous) : false,
       note: currentSong ? "" : lastClaimReason,
     });
+    if (disabledByAdmin) markDisabledByAdmin(false);
     setDeviceState("Connected · " + clockFormat(new Date()), true);
     const studioValue = data && typeof data.volume === "number" ? Math.round(data.volume) : null;
     if (studioValue !== null && studioValue !== lastStudioVolume) {
@@ -602,24 +715,48 @@ async function heartbeat() {
         if (ytPlayer && ytReady) ytPlayer.pauseVideo();
         setState("Paused");
       } else if (command.command === "resume") {
+        stoppedByUser = false;
         if (ytPlayer && ytReady && currentSong) {
           ytPlayer.playVideo();
           setState("Playing");
+        } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+          adoptSync(lastSyncSnapshot);
         } else {
           await nextSong(true);
         }
       } else if (command.command === "stop") {
         await stopPlayback("stopped_by_admin");
       } else if (command.command === "next") {
-        if (currentSong && !currentSong.test && currentSong.id) {
-          try {
-            await callPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" });
-          } catch (error) {
-            console.warn("[player] could not record skip:", error.message);
+        const nextPayload = command.payload || {};
+        if (nextPayload.lead === false) {
+          // Another active player owns the queue; stop here and follow its sync.
+          clearTimeout(loadWatchdog);
+          loadWatchdog = null;
+          pendingVideoId = null;
+          pendingSync = null;
+          if (ytPlayer && ytReady) {
+            try {
+              ytPlayer.pauseVideo();
+              ytPlayer.stopVideo();
+            } catch {
+              /* ignore */
+            }
           }
+          currentSong = null;
+          lastClaimAt = Date.now();
+          renderSong();
+          setState("Waiting for the next song");
+        } else {
+          if (currentSong && !currentSong.test && currentSong.id) {
+            try {
+              await callPlayer("finish", { requestId: currentSong.id, status: "skipped", reason: "admin_next" });
+            } catch (error) {
+              console.warn("[player] could not record skip:", error.message);
+            }
+          }
+          currentSong = null;
+          await nextSong(true);
         }
-        currentSong = null;
-        await nextSong(true);
       } else if (command.command === "play") {
         const payload = command.payload || {};
         const videoId = typeof payload.videoId === "string" ? payload.videoId : "";
@@ -635,7 +772,15 @@ async function heartbeat() {
             previous: payload.previous === true,
           });
         } else {
-          await nextSong(true);
+          stoppedByUser = false;
+          if (ytPlayer && ytReady && currentSong) {
+            ytPlayer.playVideo();
+            setState("Playing");
+          } else if (lastSyncSnapshot && lastSyncSnapshot.videoId) {
+            adoptSync(lastSyncSnapshot);
+          } else {
+            await nextSong(true);
+          }
         }
       } else if (command.command === "volume") {
         const value = Number(command.payload && command.payload.volume);
@@ -646,7 +791,17 @@ async function heartbeat() {
     applySync(data.sync);
     adoptSync(data.sync);
     maybeAutoPlay();
-  } catch {
+  } catch (error) {
+    if (error && error.status === 403) {
+      markDisabledByAdmin(true);
+      return;
+    }
+    if (error && error.status === 401) {
+      stopTimers();
+      setDeviceState("Token rejected", false);
+      setState("Token rejected — copy the token again from the studio");
+      return;
+    }
     setDeviceState("Reconnecting…", false);
     setState("Reconnecting…");
   }

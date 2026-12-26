@@ -20,6 +20,13 @@ const dashQueuePager = document.querySelector("#dash-queue-pager");
 const dashQueueInfo = document.querySelector("#dash-queue-info");
 const dashQueuePrev = document.querySelector("#dash-queue-prev");
 const dashQueueNext = document.querySelector("#dash-queue-next");
+const deviceList = document.querySelector("#device-list");
+const tokenList = document.querySelector("#token-list");
+const playersOnline = document.querySelector("#players-online");
+const playersRefresh = document.querySelector("#players-refresh");
+const tokenForm = document.querySelector("#token-form");
+const tokenLabel = document.querySelector("#token-label");
+const tokenStatus = document.querySelector("#token-status");
 
 const DASH_PAGE_SIZE = 8;
 let dashQueueItems = [];
@@ -352,6 +359,69 @@ function renderDashQueue() {
   dashQueueNext.disabled = dashPage >= pages;
 }
 
+/* --------------------------------------------------- players & tokens */
+
+let playersBusy = false;
+
+function renderPlayers(data) {
+  const devices = data.devices || [];
+  const tokens = data.tokens || [];
+  const online = devices.filter((device) => device.online).length;
+  const enabled = devices.filter((device) => device.enabled).length;
+  playersOnline.textContent = `${online} online · ${enabled}/${devices.length} enabled`;
+
+  deviceList.innerHTML = devices.length
+    ? devices
+        .map(
+          (device) => `
+      <article class="list-item" style="align-items:center;gap:8px" data-device="${escapeHtml(device.id)}">
+        <span class="grow">
+          <strong style="font-size:13.5px">${escapeHtml(device.name || "Radio Player")}</strong>
+          <span class="muted tiny">${escapeHtml(device.id.slice(0, 8))} · ${escapeHtml(device.tokenLabel || "Default token")} · ${escapeHtml(device.state || "offline")}${device.lastSeenAt ? ` · seen ${escapeHtml(dateTimeOf(device.lastSeenAt))}` : ""}</span>
+        </span>
+        <span class="badge ${device.online ? "accent" : ""}">${device.online ? "Online" : device.enabled ? "Offline" : "Disabled"}</span>
+        <label class="tiny row" style="gap:6px;cursor:pointer"><input type="checkbox" data-device-toggle ${device.enabled ? "checked" : ""} aria-label="Enable ${escapeHtml(device.name || "device")}"> Enabled</label>
+      </article>`,
+        )
+        .join("")
+    : emptyState("No player device has connected yet.");
+
+  const defaultRow = `
+    <article class="list-item" style="align-items:center">
+      <span class="grow">
+        <strong style="font-size:13.5px">${escapeHtml(data.defaultToken.label)}</strong>
+        <span class="muted tiny">From the server environment (PLAYER_DEVICE_TOKEN). Always active and cannot be deleted.</span>
+      </span>
+      <span class="badge accent">Always on</span>
+    </article>`;
+  const customRows = tokens
+    .map(
+      (token) => `
+    <article class="list-item" style="align-items:center;gap:8px" data-token="${escapeHtml(token.id)}">
+      <span class="grow">
+        <strong style="font-size:13.5px">${escapeHtml(token.label)}</strong>
+        <span class="muted tiny mono" style="word-break:break-all">${escapeHtml(token.token)}</span>
+      </span>
+      <label class="tiny row" style="gap:6px;cursor:pointer"><input type="checkbox" data-token-toggle ${token.enabled ? "checked" : ""} aria-label="Enable ${escapeHtml(token.label)}"> Active</label>
+      <button class="btn btn-ghost btn-sm" data-token-delete type="button">Delete</button>
+    </article>`,
+    )
+    .join("");
+  tokenList.innerHTML = defaultRow + customRows;
+}
+
+async function loadPlayers() {
+  try {
+    const data = await session.request("/api/admin/players");
+    renderPlayers(data);
+  } catch (error) {
+    if (error.status !== 401) {
+      deviceList.innerHTML = `<div class="form-error">${escapeHtml(error.message)}</div>`;
+      tokenList.innerHTML = "";
+    }
+  }
+}
+
 async function load() {
   try {
     const data = await session.request("/api/admin/overview");
@@ -362,6 +432,7 @@ async function load() {
     dashQueueItems = data.queue || [];
     renderDashQueue();
     void refreshCommandLog();
+    void loadPlayers();
   } catch (error) {
     if (error.status !== 401) toast(error.message, "err");
   }
@@ -531,6 +602,95 @@ if (session) {
       replayPrevious.disabled = false;
     }
   });
+
+/* ------------------------------------------------------- players & tokens */
+
+playersRefresh.addEventListener("click", () => void loadPlayers());
+
+deviceList.addEventListener("change", async (event) => {
+  const box = event.target.closest("[data-device-toggle]");
+  if (!box || playersBusy) return;
+  const row = box.closest("[data-device]");
+  if (!row) return;
+  playersBusy = true;
+  try {
+    await session.request("/api/admin/players/devices", { method: "PATCH", body: { id: row.dataset.device, enabled: box.checked } });
+    toast(box.checked ? "Device enabled." : "Device disabled.");
+    await loadPlayers();
+    void load();
+  } catch (error) {
+    toast(error.message, "err");
+    box.checked = !box.checked;
+  } finally {
+    playersBusy = false;
+  }
+});
+
+tokenList.addEventListener("change", async (event) => {
+  const box = event.target.closest("[data-token-toggle]");
+  if (!box || playersBusy) return;
+  const row = box.closest("[data-token]");
+  if (!row) return;
+  playersBusy = true;
+  try {
+    await session.request("/api/admin/players/tokens", { method: "PATCH", body: { id: row.dataset.token, enabled: box.checked } });
+    toast(box.checked ? "Token enabled." : "Token disabled.");
+    await loadPlayers();
+    void load();
+  } catch (error) {
+    toast(error.message, "err");
+    box.checked = !box.checked;
+  } finally {
+    playersBusy = false;
+  }
+});
+
+tokenList.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-token-delete]");
+  if (!button || playersBusy) return;
+  const row = button.closest("[data-token]");
+  if (!row) return;
+  const label = row.querySelector("strong") ? row.querySelector("strong").textContent : "this token";
+  const ok = await confirmDialog({
+    title: "Delete player token",
+    message: `Delete the token “${label}”? Devices using it are disabled and must be given a new token.`,
+    confirmLabel: "Delete token",
+  });
+  if (!ok) return;
+  playersBusy = true;
+  try {
+    await session.request("/api/admin/players/tokens", { method: "DELETE", body: { id: row.dataset.token } });
+    toast("Player token deleted.");
+    await loadPlayers();
+  } catch (error) {
+    toast(error.message, "err");
+  } finally {
+    playersBusy = false;
+  }
+});
+
+tokenForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (playersBusy) return;
+  const label = tokenLabel.value.trim();
+  if (!label) {
+    tokenStatus.textContent = "Enter a label for the new device.";
+    return;
+  }
+  playersBusy = true;
+  tokenStatus.textContent = "Creating token…";
+  try {
+    const result = await session.request("/api/admin/players/tokens", { method: "POST", body: { label } });
+    tokenLabel.value = "";
+    tokenStatus.textContent = `New token for ${result.token.label}: ${result.token.token}`;
+    toast("Player token created.");
+    await loadPlayers();
+  } catch (error) {
+    tokenStatus.textContent = error.message;
+  } finally {
+    playersBusy = false;
+  }
+});
 
 /* ------------------------------------------------------- studio volume */
 
